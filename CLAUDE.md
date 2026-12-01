@@ -5,6 +5,7 @@
   - `index.html`, `styles.css`, `app.js`: page, styles, UI (picker, controls, prompt, generation, players, history, balance)
   - `mix.js`: genre index, pair clash, Surprise me, prompt template; UMD, also runs in Node
   - `lyria.js`: API client; the `LYRIA` object at the top is the one place for model IDs (`LENGTHS`: clip and full song, with 404 fallbacks), prices, endpoint and retries
+  - `similar.js`: Songs like this mix. Gemini (newest Flash text model, key in the header) names seed songs that already blend the genres; `find_similar_tracks` on MusicAtlas through the GP Blueprint CORS proxy (`SIM.MCP_URL`, accepts gp-songtools.github.io), plain-fetch MCP client, one call at a time, one retry; `merge` ranks songs found from more seeds first. UMD, pure parts run in Node
   - `store.js`: IndexedDB `randomash` (stores `runs`, `audio`, `meta`), optional output folder, history.json import/export
   - `split.html`: bridge that runs gp-master's stem splitter via `<base href="../gp-master/">`
   - `genres.json`: 138 genres in 14 families (bpm, energy, acoustic, clash, instruments, optional label and vocals; families have `near` and a default `vocals`)
@@ -12,7 +13,7 @@
   - `CHANGELOG.md` (user-facing changes by date) and `changelog.html` (renders it in the browser; edit only the `.md`)
 - **Commands**
   - Serve (needs gp-master beside it for the splitter): from a folder holding both repos, `python3 -m http.server 8000`, then open `http://localhost:8000/gp-randomash/`
-  - Syntax check: `for f in app.js mix.js lyria.js store.js tools/dry-run.js; do node --check $f; done`
+  - Syntax check: `for f in app.js mix.js lyria.js store.js similar.js tools/dry-run.js; do node --check $f; done`
   - Validate genres: `node -e "JSON.parse(require('fs').readFileSync('genres.json'))"`
   - Prompt review: `node tools/dry-run.js 5`
   - Browser tests: Playwright with `page.route('https://generativelanguage.googleapis.com/**')` mocks; never make real Lyria calls in tests
@@ -24,6 +25,7 @@
   - localStorage keys: `randomash.ui.v1`, `randomash.key.v1`, `randomash.balance.v1`; don't change a key's format without migrating it
   - Balance is an estimate (amount entered minus the chosen length's `costUsd` per returned clip); kept apart from history so deleting runs never refunds
   - Trim runs entirely in the browser (Web Audio decode, WAV export); it must never call the API
+  - Similar songs: previews only through Spotify's (`open.spotify.com/embed/track/<id>`) or YouTube's embed, created on click, one at a time; never play or link MusicAtlas `audio_path`. Seed songs name real artists, which is fine because they never go to Lyria
   - Requests stay sequential; retries only for transient errors, never for an empty prepay balance (402/429 "prepayment credits are depleted")
   - Match the gp-master palette and font; colors only via CSS vars on `:root` with the dark-mode overrides
   - Do not modify `gp-songtools/gp-master` without asking the owner; Randomash uses its files as published

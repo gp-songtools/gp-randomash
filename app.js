@@ -225,6 +225,7 @@
         + (balLeft() != null ? ` · leaves about ${money(balLeft() - usd)}` : '');
     $('gen').disabled = busy || !$('prompt').value.trim();
     $('specDl').disabled = !S.genres.length;
+    $('simGo').disabled = !!simCtl || !S.genres.length;
   }
 
   function setStatus(text, kind, target = 'status') {
@@ -323,6 +324,9 @@
 
     $('gen').onclick = generate;
     $('specDl').onclick = downloadSpec;
+    $('simGo').onclick = findSimilar;
+    $('simCancel').onclick = () => { if (simCtl) simCtl.abort(); };
+    $('simList').addEventListener('click', e => { const b = e.target.closest('[data-preview]'); if (b) togglePreview(b); });
     $('cancel').onclick = () => { if (abortCtl) abortCtl.abort(); splitCancel(); };
 
     // settings panel
@@ -778,6 +782,64 @@
     setStatus('Song spec downloaded: an instrumental loop for Suno. Hand it to Spec to Suno or Claude.');
   }
 
+  /* Songs like this mix: Gemini names songs that already blend the genres (seeds), MusicAtlas finds
+     released songs near each, merged so songs found from several seeds come first. Previews are
+     Spotify's or YouTube's own players, created only when Preview is clicked. */
+  let simCtl = null;
+  async function findSimilar() {
+    if (!S.genres.length || simCtl) return;
+    if (!apiKey) { setStatus('Add your Gemini API key under Settings: it picks the seed songs.', 'err', 'simStatus'); $('setPanel').hidden = false; $('setBtn').setAttribute('aria-expanded', true); $('key').focus(); return; }
+    simCtl = new AbortController();
+    $('simGo').disabled = true; $('simCancel').hidden = false; $('simList').innerHTML = ''; $('simSeeds').innerHTML = '';
+    const mix = { genres: S.genres.map(id => IDX.byId[id].name), mood: S.mood, tempo: S.tempo, keyText: Mix.keyLabel(S.key, S.root, S.mode), vocals: S.vocals };
+    try {
+      setStatus('Asking Gemini for songs that blend ' + mix.genres.join(' + ') + '…', 'busy', 'simStatus');
+      const { seeds } = await Similar.askSeeds({ key: apiKey, mix, signal: simCtl.signal });
+      renderSeeds(seeds.map(seed => ({ seed })));
+      const results = await Similar.searchAll({ seeds, signal: simCtl.signal,
+        onProgress: (i, n, sd) => setStatus(`MusicAtlas: songs near “${sd.track}” by ${sd.artist} (${i + 1} of ${n})…`, 'busy', 'simStatus') });
+      renderSeeds(results);
+      const merged = Similar.merge(results);
+      renderSimilar(merged, results);
+      const failed = results.filter(r => r.error).length, found = results.filter(r => r.matches.length).length;
+      setStatus(merged.length
+        ? `${merged.length} songs near this mix, from ${found} of ${results.length} seed songs. Songs found from more seeds are listed first.`
+        : failed === results.length ? 'MusicAtlas couldn’t be searched: ' + results[0].error : 'MusicAtlas found nothing near these seed songs yet. Try again in a minute, or change the mix.',
+        merged.length ? null : 'err', 'simStatus');
+    } catch (e) {
+      setStatus(simCtl.signal.aborted ? 'Cancelled.' : (e && e.message) || String(e), simCtl.signal.aborted ? null : 'err', 'simStatus');
+    } finally {
+      simCtl = null; $('simCancel').hidden = true; $('simGo').disabled = !S.genres.length;
+    }
+  }
+  function renderSeeds(results) {
+    $('simSeeds').innerHTML = '<p class="hint">Seed songs from Gemini (not listed below):</p><ul class="simseeds">' + results.map(r => {
+      const bad = r.error || r.note;
+      return `<li class="${bad ? 'bad' : ''}"${bad ? ` title="${esc(r.error || r.note)}"` : ''}>${esc(r.seed.artist)} – ${esc(r.seed.track)}${r.matches ? ` · ${r.error ? 'error' : r.matches.length + ' found'}` : ''}</li>`;
+    }).join('') + '</ul>';
+  }
+  function renderSimilar(list, results) {
+    $('simList').innerHTML = list.map((e, i) => {
+      const m = e.match, L = Similar.links(m);
+      const from = e.seeds.length > 1 ? `near ${e.seeds.length} seed songs` : `near ${results[e.seeds[0]].seed.track}`;
+      return `<li data-i="${i}"><div class="simrow"><span class="simname"><b>${esc(m.title || '?')}</b> · ${esc(m.artist || '?')} <span class="simmeta">· ${esc(from)}</span></span>`
+        + (L.embed ? `<button class="ghost small" type="button" data-preview="${i}" aria-expanded="false">Preview</button>` : '')
+        + L.open.map(o => `<a href="${esc(o.href)}" target="_blank" rel="noopener">${esc(o.label)}</a>`).join(' ') + '</div></li>';
+    }).join('');
+    $('simList')._items = list;
+  }
+  function togglePreview(btn) {
+    const li = btn.closest('li'), open = li.querySelector('iframe');
+    document.querySelectorAll('#simList iframe').forEach(f => { f.closest('li').querySelector('[data-preview]').setAttribute('aria-expanded', 'false'); f.closest('li').querySelector('[data-preview]').textContent = 'Preview'; f.remove(); });
+    if (open) return;
+    const m = $('simList')._items[+btn.dataset.preview].match, emb = Similar.links(m).embed;
+    const f = document.createElement('iframe');
+    f.src = emb.src; f.title = `Preview: ${m.title} by ${m.artist}`; f.loading = 'lazy';
+    f.allow = 'autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture';
+    if (emb.kind === 'spotify') f.height = 80; else f.className = 'yt';
+    li.appendChild(f); btn.setAttribute('aria-expanded', 'true'); btn.textContent = 'Close preview';
+  }
+
   function downloadBlob(blob, name) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
@@ -894,6 +956,7 @@
     stems: ['Stems', 'Makes separate generations for drums, bass, chords and pads, and melody, plus vocals when Vocals is on, all with the same tempo, key and seed. Four or five times the cost, and as separate takes they may not line up perfectly.'],
     split: ['gp-master splitter', 'Generates one mix, then separates drums, bass and “other” in your browser with gp-master, plus vocals when Vocals is on. Costs one generation and the parts line up exactly. Downloads about 60 MB of models the first time (about 125 MB with vocals).'],
     songspec: ['Song spec (loop)', 'Downloads <genres>-loop.songspec.md, a GP Song Tools song spec for a Suno loop (request: sound, loop: true, instrumental: true) with this tempo and, for a major or minor key, the key. Its Sound section is the prompt above with the vocals and the Lyria length wording taken out, up to 500 characters; Notes lists the genres and settings. Open it in Spec to Suno, or give it to Claude. Free: made in your browser, nothing is sent.'],
+    similar: ['Songs like this mix', 'Finds released songs that sound like your blend. Gemini (with your key, one small text request, not Lyria) names a few real songs that already mix these genres; MusicAtlas then finds songs near each of them. Songs found from more than one seed come first. Similarity is loose, so treat them as nearby, not exact. Preview loads Spotify’s player (a 30-second clip, or the whole song if you’re signed in to Spotify in this browser), or YouTube’s when there’s no Spotify link; nothing loads until you click. Seed songs MusicAtlas hasn’t analysed yet may need a minute; try again.'],
     generate: ['Generate and cost', 'Sends the prompt to Lyria. The estimate shows the cost before you click, and what your balance would be afterwards. Requests run one at a time; Cancel stops the rest.'],
     history: ['History', 'Every run you generate, newest first. Click one to restore its genres, settings, key and seed. ☆ stars a run, the 1–5 stars rate it, and the notes box is for your comments.'],
     starOnly: ['★ only', 'Show only runs you’ve starred.'],

@@ -346,3 +346,16 @@ button, a, summary, .switch, .chk { touch-action: manipulation; }
 select { background-color: var(--card); color: var(--ink); }
 .player canvas:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
 button, a { -webkit-tap-highlight-color: var(--recipe); }
+/* Songs like this mix */
+.similar .simseeds{margin:8px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:6px}
+.similar .simseeds li{font-size:.875rem;border:1px solid var(--ln);border-radius:999px;padding:2px 10px;color:var(--mut)}
+.similar .simseeds li.bad{border-color:var(--amber);color:var(--amber)}
+.simlist{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}
+.simlist li{border:1px solid var(--ln);border-radius:10px;padding:8px 10px;background:var(--card)}
+.simlist .simrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.simlist .simname{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+.simlist .simname b{font-weight:600}
+.simlist .simmeta{font-size:.875rem;color:var(--mut)}
+.simlist a{color:var(--ac);font-weight:600;font-size:.875rem}
+.simlist iframe{display:block;width:100%;border:0;border-radius:10px;margin-top:8px}
+.simlist iframe.yt{aspect-ratio:16/9;height:auto}

@@ -91,6 +91,8 @@ The text is editable. Once you edit it, a badge changes from *live* to *edited* 
 
 **Refusals.** If the safety filter blocks a prompt, the refusal message appears in a red box under the Generate button and the page stays usable. In stems mode, the remaining parts still run.
 
+**Songs like this mix.** **Find similar songs** looks for released songs that sound like your blend. Gemini (with your key; one small text request, not Lyria, and it runs even with Dry run on) names a few real songs that already mix your genres. Those seed songs are shown as chips; then [MusicAtlas](https://musicatlas.ai/) finds songs near each one, one search at a time. The results are merged, with songs found from more than one seed listed first; similarity is loose, so treat them as nearby rather than exact. **Preview** opens Spotify's own player for that song (a 30-second clip, or the whole song if you're signed in to Spotify in this browser), or YouTube's when there's no Spotify link; nothing loads until you click, and only one player is open at a time. Each row also links out to Spotify or YouTube. A seed MusicAtlas hasn't analysed yet shows *0 found*; try again in about a minute.
+
 **History** (right-hand panel on wide screens, below the main column on phones). Past runs are listed newest first, each with a ☆ star toggle, a 1–5 rating, the genres, time, mood, tempo, mode and seed. **★ only** filters the list to starred runs. Clicking a run restores its genres, controls, seed (locked) and any edited prompt, ready to tweak and regenerate. **Clips, prompt and notes** expands the run's players, its exact prompt and a notes box. **Export history.json** and **Import** move history between browsers; audio stays in the browser where it was made.
 
 ## Where files go
@@ -148,6 +150,7 @@ gp-randomash/
 ├── mix.js            genre index, clash scores, Surprise me, prompt template (browser + Node)
 ├── lyria.js          Lyria/Gemini client: config, retries, refusal handling, response parsing
 ├── store.js          IndexedDB history and audio, output folder, history.json import/export
+├── similar.js        Songs like this mix: Gemini seed songs, MusicAtlas client, merge and preview links (browser + Node)
 ├── split.html        bridge that runs gp-master's splitter, unmodified, from the sibling site
 ├── changelog.html    renders CHANGELOG.md in the browser
 ├── CHANGELOG.md      user-facing changes by date
@@ -160,9 +163,9 @@ gp-randomash/
 
 ## Privacy & credits
 
-No server or account of its own. Prompts and settings go only to Google's Gemini API (`generativelanguage.googleapis.com`) under your own key, and only when **Dry run** is off and you press Generate. Song spec downloads are made in the browser and sent nowhere. Clips, history, trims, your key (only if **Remember** is ticked) and your balance estimate stay in this browser; the optional output folder is on your own disk. The gp-master splitter runs on your device and downloads its models from `gp-songtools.github.io` the first time. Fonts load from Google Fonts. Pages load Cloudflare Web Analytics, shared by all GP Song Tools, for anonymous visit counts (no cookies; it never sees your prompts, clips or key).
+No server or account of its own. Prompts and settings go only to Google's Gemini API (`generativelanguage.googleapis.com`) under your own key, and only when **Dry run** is off and you press Generate. **Find similar songs** sends your genres, mood, tempo and key to Gemini under your key, then the seed songs' artist and title to MusicAtlas through the GP Song Tools relay on Cloudflare Workers (it stores nothing). **Preview** loads Spotify's or YouTube's player only when you click it; Spotify or Google then sees that visit. Song spec downloads are made in the browser and sent nowhere. Clips, history, trims, your key (only if **Remember** is ticked) and your balance estimate stay in this browser; the optional output folder is on your own disk. The gp-master splitter runs on your device and downloads its models from `gp-songtools.github.io` the first time. Fonts load from Google Fonts. Pages load Cloudflare Web Analytics, shared by all GP Song Tools, for anonymous visit counts (no cookies; it never sees your prompts, clips or key).
 
-Credits: music by Google's **Lyria 3** models via the Gemini API (outputs carry Google's SynthID watermark); stem splitting by [GP Mastering](https://gp-songtools.github.io/gp-master/help.html#credits) (MDX-Net models by Kimberley Jensen and KUIELab, distributed by Ultimate Vocal Remover; ONNX Runtime Web); the Instrument Sans font (SIL Open Font License). Details: [Privacy & credits](https://gp-songtools.github.io/toolsmenu/privacy.html). What changed: [CHANGELOG.md](CHANGELOG.md), also shown at `changelog.html`.
+Credits: music by Google's **Lyria 3** models via the Gemini API (outputs carry Google's SynthID watermark); similar songs from [MusicAtlas](https://musicatlas.ai/), with previews in Spotify's and YouTube's own players; stem splitting by [GP Mastering](https://gp-songtools.github.io/gp-master/help.html#credits) (MDX-Net models by Kimberley Jensen and KUIELab, distributed by Ultimate Vocal Remover; ONNX Runtime Web); the Instrument Sans font (SIL Open Font License). Details: [Privacy & credits](https://gp-songtools.github.io/toolsmenu/privacy.html). What changed: [CHANGELOG.md](CHANGELOG.md), also shown at `changelog.html`.
 
 ## About the gp-master integration
 

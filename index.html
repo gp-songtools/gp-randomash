@@ -176,6 +176,15 @@
     <div id="result"></div>
   </section>
 
+  <section class="card similar" id="similarCard" aria-labelledby="similar-title">
+    <div class="row"><h2 class="section-title" id="similar-title">Songs like this mix</h2> <button type="button" class="info" data-info="similar"></button></div>
+    <p class="hint">Gemini names real songs that already blend your genres; MusicAtlas finds released songs near them. Preview plays Spotify’s 30-second clip (the full song if you’re signed in to Spotify). Uses one small Gemini text request with your key, not Lyria.</p>
+    <div class="row"><button class="ghost" id="simGo" type="button">Find similar songs</button><button class="ghost" id="simCancel" type="button" hidden>Cancel</button></div>
+    <div class="status" id="simStatus" role="status" aria-live="polite"></div>
+    <div id="simSeeds"></div>
+    <ol id="simList" class="simlist"></ol>
+  </section>
+
 <aside class="history card" aria-label="History">
   <div class="row histhead">
     <h2>History <button type="button" class="info" data-info="history"></button></h2><span class="spacer"></span>
@@ -205,6 +214,7 @@
 <script src="mix.js"></script>
 <script src="lyria.js"></script>
 <script src="store.js"></script>
+<script src="similar.js"></script>
 <script src="app.js"></script>
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "2c5b0c69f74b496998f02d0e1f651bd5"}'></script><!-- End Cloudflare Web Analytics -->
 </body></html>

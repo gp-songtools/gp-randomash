@@ -19,7 +19,8 @@
     MAX_RESULTS: 30,          // rows shown after merging
     MCP_TIMEOUT_MS: 45000,
     GEMINI_API: 'https://generativelanguage.googleapis.com/v1beta/',
-    GEMINI_FALLBACK: ['gemini-3.5-flash', 'gemini-3-flash']
+    GEMINI_FALLBACK: ['gemini-3.5-flash', 'gemini-3-flash'],
+    BLUEPRINT_URL: '../gp-blueprint/'   // sibling GP Song Tools site; same address layout locally
   };
 
   class SimilarError extends Error {
@@ -247,6 +248,11 @@
     const out = { embed: null, open: [] };
     if (sp) { out.embed = { kind: 'spotify', src: 'https://open.spotify.com/embed/track/' + sp }; out.open.push({ label: 'Spotify', href: 'https://open.spotify.com/track/' + sp }); }
     if (yt) { if (!out.embed) out.embed = { kind: 'youtube', src: 'https://www.youtube.com/embed/' + yt }; out.open.push({ label: 'YouTube', href: 'https://www.youtube.com/watch?v=' + yt }); }
+    // GP Blueprint analyses this recording (MusicAtlas, and Gemini listens to the YouTube link) and writes a Suno/Mozart kit.
+    const q = new URLSearchParams({ artist: (m && m.artist) || '', song: (m && m.title) || '' });
+    if (yt) q.set('youtube', 'https://www.youtube.com/watch?v=' + yt);
+    q.set('from', 'randomash');
+    out.blueprint = SIM.BLUEPRINT_URL + '?' + q.toString();
     if (!out.open.length) out.open.push({ label: 'Search Spotify', href: 'https://open.spotify.com/search/' + encodeURIComponent(((m && m.artist) || '') + ' ' + ((m && m.title) || '')) });
     return out;
   }

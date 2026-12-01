@@ -26,6 +26,7 @@
   - Balance is an estimate (amount entered minus the chosen length's `costUsd` per returned clip); kept apart from history so deleting runs never refunds
   - Trim runs entirely in the browser (Web Audio decode, WAV export); it must never call the API
   - Similar songs: previews only through Spotify's (`open.spotify.com/embed/track/<id>`) or YouTube's embed, created on click, one at a time; never play or link MusicAtlas `audio_path`. Seed songs name real artists, which is fine because they never go to Lyria
+  - Each similar song's **Blueprint** link opens `../gp-blueprint/?artist=&song=&youtube=&from=randomash` (`links()` in similar.js); GP Blueprint's `linkInputs` reads those names, so change both together
   - Requests stay sequential; retries only for transient errors, never for an empty prepay balance (402/429 "prepayment credits are depleted")
   - Match the gp-master palette and font; colors only via CSS vars on `:root` with the dark-mode overrides
   - Do not modify `gp-songtools/gp-master` without asking the owner; Randomash uses its files as published

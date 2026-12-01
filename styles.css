@@ -359,3 +359,6 @@ button, a { -webkit-tap-highlight-color: var(--recipe); }
 .simlist a{color:var(--ac);font-weight:600;font-size:.875rem}
 .simlist iframe{display:block;width:100%;border:0;border-radius:10px;margin-top:8px}
 .simlist iframe.yt{aspect-ratio:16/9;height:auto}
+.simlist .badge.src{font-size:.75rem;vertical-align:1px}
+.simlist .badge.src.both{border-color:var(--ac);color:var(--ac)}
+#simCredit a{color:var(--ac)}

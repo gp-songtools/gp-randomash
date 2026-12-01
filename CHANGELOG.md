@@ -7,6 +7,7 @@ All notable changes to Randomash, newest first. The app has no version numbers, 
 ### Added
 
 - **Find similar songs**: Gemini names real songs that already blend your genres, and MusicAtlas finds released songs near them, with songs found from more than one of those seeds listed first. **Preview** plays Spotify's 30-second clip (the whole song if you're signed in to Spotify), or YouTube's player when there's no Spotify link, and each song links out to Spotify or YouTube. It uses one small Gemini text request with your key, not Lyria.
+- **Find similar songs** also lists songs tagged with all your genres on ListenBrainz (MusicBrainz community tags). It needs no key, so you get this list even without a Gemini key. Songs both sources find are marked *both* and listed first.
 - **Blueprint** on each similar song opens GP Blueprint with that song filled in, to build a Suno and Mozart AI kit from a real recording of your blend.
 
 ## 2026-11-20 — Mixing workspace

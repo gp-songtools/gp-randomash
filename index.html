@@ -178,11 +178,12 @@
 
   <section class="card similar" id="similarCard" aria-labelledby="similar-title">
     <div class="row"><h2 class="section-title" id="similar-title">Songs like this mix</h2> <button type="button" class="info" data-info="similar"></button></div>
-    <p class="hint">Gemini names real songs that already blend your genres; MusicAtlas finds released songs near them. Preview plays Spotify’s 30-second clip (the full song if you’re signed in to Spotify). Uses one small Gemini text request with your key, not Lyria.</p>
+    <p class="hint">Two sources: ListenBrainz lists songs tagged with all your genres; Gemini names real songs that already blend them and MusicAtlas finds released songs near those. Preview plays Spotify’s 30-second clip (the full song if you’re signed in to Spotify). Uses one small Gemini text request with your key, not Lyria; without a key you get the ListenBrainz list only.</p>
     <div class="row"><button class="ghost" id="simGo" type="button">Find similar songs</button><button class="ghost" id="simCancel" type="button" hidden>Cancel</button></div>
     <div class="status" id="simStatus" role="status" aria-live="polite"></div>
     <div id="simSeeds"></div>
     <ol id="simList" class="simlist"></ol>
+    <p class="hint" id="simCredit" hidden>Genre tags: <a href="https://musicbrainz.org/" target="_blank" rel="noopener">MusicBrainz</a> community data, via <a href="https://listenbrainz.org/" target="_blank" rel="noopener">ListenBrainz</a>.</p>
   </section>
 
 <aside class="history card" aria-label="History">

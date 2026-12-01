@@ -788,26 +788,43 @@
   let simCtl = null;
   async function findSimilar() {
     if (!S.genres.length || simCtl) return;
-    if (!apiKey) { setStatus('Add your Gemini API key under Settings: it picks the seed songs.', 'err', 'simStatus'); $('setPanel').hidden = false; $('setBtn').setAttribute('aria-expanded', true); $('key').focus(); return; }
     simCtl = new AbortController();
-    $('simGo').disabled = true; $('simCancel').hidden = false; $('simList').innerHTML = ''; $('simSeeds').innerHTML = '';
+    const signal = simCtl.signal;
+    $('simGo').disabled = true; $('simCancel').hidden = false; $('simList').innerHTML = ''; $('simSeeds').innerHTML = ''; $('simCredit').hidden = true;
     const mix = { genres: S.genres.map(id => IDX.byId[id].name), mood: S.mood, tempo: S.tempo, keyText: Mix.keyLabel(S.key, S.root, S.mode), vocals: S.vocals };
+    const notes = [];
     try {
-      setStatus('Asking Gemini for songs that blend ' + mix.genres.join(' + ') + '…', 'busy', 'simStatus');
-      const { seeds } = await Similar.askSeeds({ key: apiKey, mix, signal: simCtl.signal });
-      renderSeeds(seeds.map(seed => ({ seed })));
-      const results = await Similar.searchAll({ seeds, signal: simCtl.signal,
-        onProgress: (i, n, sd) => setStatus(`MusicAtlas: songs near “${sd.track}” by ${sd.artist} (${i + 1} of ${n})…`, 'busy', 'simStatus') });
-      renderSeeds(results);
-      const merged = Similar.merge(results);
-      renderSimilar(merged, results);
-      const failed = results.filter(r => r.error).length, found = results.filter(r => r.matches.length).length;
-      setStatus(merged.length
-        ? `${merged.length} songs near this mix, from ${found} of ${results.length} seed songs. Songs found from more seeds are listed first.`
-        : failed === results.length ? 'MusicAtlas couldn’t be searched: ' + results[0].error : 'MusicAtlas found nothing near these seed songs yet. Try again in a minute, or change the mix.',
-        merged.length ? null : 'err', 'simStatus');
+      // 1. ListenBrainz: songs tagged with every chosen genre (no key needed).
+      setStatus('ListenBrainz: songs tagged ' + mix.genres.join(' + ') + '…', 'busy', 'simStatus');
+      let lb = [];
+      try { lb = await Similar.searchListenBrainz({ genres: mix.genres, signal }); }
+      catch (e) { if (signal.aborted) throw e; notes.push('ListenBrainz: ' + (e.message || e)); }
+      renderSimilar(Similar.combine([], lb), []);
+      // 2. Gemini seed songs, then MusicAtlas near each (needs the Gemini key).
+      let results = [], atlas = [];
+      if (!apiKey) notes.push('Add your Gemini API key under Settings to also get MusicAtlas matches from Gemini’s seed songs.');
+      else {
+        try {
+          setStatus('Asking Gemini for songs that blend ' + mix.genres.join(' + ') + '…', 'busy', 'simStatus');
+          const { seeds } = await Similar.askSeeds({ key: apiKey, mix, signal });
+          renderSeeds(seeds.map(seed => ({ seed })));
+          results = await Similar.searchAll({ seeds, signal,
+            onProgress: (i, n, sd) => setStatus(`MusicAtlas: songs near “${sd.track}” by ${sd.artist} (${i + 1} of ${n})…`, 'busy', 'simStatus') });
+          renderSeeds(results);
+          atlas = Similar.merge(results);
+          const failed = results.filter(r => r.error).length;
+          if (failed === results.length) notes.push('MusicAtlas couldn’t be searched: ' + results[0].error);
+        } catch (e) { if (signal.aborted) throw e; notes.push((e && e.message) || String(e)); }
+      }
+      const list = Similar.combine(atlas, lb);
+      renderSimilar(list, results);
+      const both = list.filter(e => e.lb && e.seeds.length).length;
+      setStatus((list.length
+        ? `${list.length} songs: ${atlas.length} from MusicAtlas, ${lb.length} tagged on ListenBrainz${both ? `, ${both} found by both (listed first)` : ''}.`
+        : 'Nothing found for this mix yet. Try fewer or more common genres, or try again in a minute.')
+        + (notes.length ? ' ' + notes.join(' ') : ''), list.length ? null : 'err', 'simStatus');
     } catch (e) {
-      setStatus(simCtl.signal.aborted ? 'Cancelled.' : (e && e.message) || String(e), simCtl.signal.aborted ? null : 'err', 'simStatus');
+      setStatus(signal.aborted ? 'Cancelled.' : (e && e.message) || String(e), signal.aborted ? null : 'err', 'simStatus');
     } finally {
       simCtl = null; $('simCancel').hidden = true; $('simGo').disabled = !S.genres.length;
     }
@@ -821,13 +838,17 @@
   function renderSimilar(list, results) {
     $('simList').innerHTML = list.map((e, i) => {
       const m = e.match, L = Similar.links(m);
-      const from = e.seeds.length > 1 ? `near ${e.seeds.length} seed songs` : `near ${results[e.seeds[0]].seed.track}`;
-      return `<li data-i="${i}"><div class="simrow"><span class="simname"><b>${esc(m.title || '?')}</b> · ${esc(m.artist || '?')} <span class="simmeta">· ${esc(from)}</span></span>`
+      const why = [];
+      if (e.seeds.length) why.push(e.seeds.length > 1 ? `near ${e.seeds.length} seed songs` : `near ${results[e.seeds[0]].seed.track}`);
+      if (e.lb) why.push('tagged ' + e.lb.lbTags.join(' + ') + (e.lb.lbSource === 'recording' ? '' : e.lb.lbSource === 'artist' ? ' (artist)' : ' (album)'));
+      const src = e.lb && e.seeds.length ? 'both' : e.lb ? 'ListenBrainz' : 'MusicAtlas';
+      return `<li data-i="${i}"><div class="simrow"><span class="simname"><b>${esc(m.title || '?')}</b> · ${esc(m.artist || '?')} <span class="simmeta">· ${esc(why.join(' · '))}</span> <span class="badge src${src === 'both' ? ' both' : ''}">${esc(src)}</span></span>`
         + (L.embed ? `<button class="ghost small" type="button" data-preview="${i}" aria-expanded="false">Preview</button>` : '')
         + L.open.map(o => `<a href="${esc(o.href)}" target="_blank" rel="noopener">${esc(o.label)}</a>`).join(' ')
         + ` <a href="${esc(L.blueprint)}" target="_blank" rel="noopener" title="Open GP Blueprint with this song filled in, to build a Suno and Mozart AI kit from it">Blueprint</a>` + '</div></li>';
     }).join('');
     $('simList')._items = list;
+    $('simCredit').hidden = !list.some(e => e.lb);
   }
   function togglePreview(btn) {
     const li = btn.closest('li'), open = li.querySelector('iframe');
@@ -957,7 +978,7 @@
     stems: ['Stems', 'Makes separate generations for drums, bass, chords and pads, and melody, plus vocals when Vocals is on, all with the same tempo, key and seed. Four or five times the cost, and as separate takes they may not line up perfectly.'],
     split: ['gp-master splitter', 'Generates one mix, then separates drums, bass and “other” in your browser with gp-master, plus vocals when Vocals is on. Costs one generation and the parts line up exactly. Downloads about 60 MB of models the first time (about 125 MB with vocals).'],
     songspec: ['Song spec (loop)', 'Downloads <genres>-loop.songspec.md, a GP Song Tools song spec for a Suno loop (request: sound, loop: true, instrumental: true) with this tempo and, for a major or minor key, the key. Its Sound section is the prompt above with the vocals and the Lyria length wording taken out, up to 500 characters; Notes lists the genres and settings. Open it in Spec to Suno, or give it to Claude. Free: made in your browser, nothing is sent.'],
-    similar: ['Songs like this mix', 'Finds released songs that sound like your blend. Gemini (with your key, one small text request, not Lyria) names a few real songs that already mix these genres; MusicAtlas then finds songs near each of them. Songs found from more than one seed come first. Similarity is loose, so treat them as nearby, not exact. Preview loads Spotify’s player (a 30-second clip, or the whole song if you’re signed in to Spotify in this browser), or YouTube’s when there’s no Spotify link; nothing loads until you click. Seed songs MusicAtlas hasn’t analysed yet may need a minute; try again. Blueprint opens GP Blueprint with that song (and its YouTube link) filled in, so you can build a Suno and Mozart AI kit from a real recording of your blend; nothing runs until you press Generate there.'],
+    similar: ['Songs like this mix', 'Finds released songs that sound like your blend, from two sources. ListenBrainz lists songs tagged with all your genres by the MusicBrainz community (no key needed; the tag may be on the song, its album or its artist). Gemini (with your key, one small text request, not Lyria) names a few real songs that already mix these genres, and MusicAtlas finds songs that sound near each of them. Songs found by both sources, or near more than one seed, come first. Similarity is loose, so treat them as nearby, not exact. Preview loads Spotify’s player (a 30-second clip, or the whole song if you’re signed in to Spotify in this browser), or YouTube’s when there’s no Spotify link; nothing loads until you click. Seed songs MusicAtlas hasn’t analysed yet may need a minute; try again. Blueprint opens GP Blueprint with that song (and its YouTube link) filled in, so you can build a Suno and Mozart AI kit from a real recording of your blend; nothing runs until you press Generate there.'],
     generate: ['Generate and cost', 'Sends the prompt to Lyria. The estimate shows the cost before you click, and what your balance would be afterwards. Requests run one at a time; Cancel stops the rest.'],
     history: ['History', 'Every run you generate, newest first. Click one to restore its genres, settings, key and seed. ☆ stars a run, the 1–5 stars rate it, and the notes box is for your comments.'],
     starOnly: ['★ only', 'Show only runs you’ve starred.'],

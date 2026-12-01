@@ -20,7 +20,13 @@
     MCP_TIMEOUT_MS: 45000,
     GEMINI_API: 'https://generativelanguage.googleapis.com/v1beta/',
     GEMINI_FALLBACK: ['gemini-3.5-flash', 'gemini-3-flash'],
-    BLUEPRINT_URL: '../gp-blueprint/'   // sibling GP Song Tools site; same address layout locally
+    BLUEPRINT_URL: '../gp-blueprint/',  // sibling GP Song Tools site; same address layout locally
+    // ListenBrainz: songs whose recording, release or artist carries all the chosen genre tags
+    // (MusicBrainz community tags). No key; CORS open; 30 requests per 10 s.
+    LB_API: 'https://api.listenbrainz.org/1/',
+    LB_MAX: 40,               // ListenBrainz rows kept before merging
+    LB_PER_ARTIST: 2,
+    LB_ALBUM_FILL: 8          // album-tag rows only while the list is shorter than this
   };
 
   class SimilarError extends Error {
@@ -214,6 +220,92 @@
     return results;
   }
 
+  // ---------- ListenBrainz: songs tagged with every chosen genre ----------
+
+  // Randomash genre names with no MusicBrainz tag of that exact name (checked 2026-12-01).
+  const TAG_ALIASES = { '70s afrobeat': 'afrobeat', 'arabic maqam': 'maqam', 'romantic piano': 'romantic classical',
+    'epic trailer': 'trailer music', 'film noir score': 'film noir', 'field-recording collage': 'field recording' };
+  const lbTag = name => { const t = String(name || '').toLowerCase().trim(); return TAG_ALIASES[t] || t; };
+  // Song and artist tags are reliable; album tags are often on many-genre compilations, so they only top up a short list.
+  const SOURCE_RANK = { recording: 0, artist: 1, 'release-group': 2 };
+
+  async function lbFetch(path, signal) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let r;
+      try { r = await fetch(SIM.LB_API + path, { signal }); }
+      catch (e) { if (signal && signal.aborted) throw e; if (attempt) throw new SimilarError('Couldn’t reach ListenBrainz.'); await sleep(1500); continue; }
+      if (r.status === 429) { const wait = Number(r.headers.get('x-ratelimit-reset-in')) || 5; if (attempt) break; await sleep(Math.min(wait, 15) * 1000); continue; }
+      if (r.status >= 500 && !attempt) { await sleep(1500); continue; }
+      if (!r.ok) throw new SimilarError(`ListenBrainz answered HTTP ${r.status}.`);
+      return r.json();
+    }
+    throw new SimilarError('ListenBrainz is busy. Try again in a few seconds.');
+  }
+  // Each call returns a random sample of up to 100, mostly album-level; three popularity bands gather more song- and artist-level rows.
+  const POP_BANDS = [[0, 33], [33, 66], [66, 100]];
+  const tagQuery = (tags, band) => tags.map(t => 'tag=' + encodeURIComponent(t)).join('&') + `&operator=and&pop_begin=${band[0]}&pop_end=${band[1]}&count=100`;
+
+  /** Recording ids tagged with every genre; with 3+ genres and few hits, the primary paired with each other genre. */
+  async function lbTagged(genres, signal) {
+    const tags = [...new Set(genres.map(lbTag))];
+    const rows = [], seen = new Set();
+    const add = (list, pair) => (list || []).forEach(x => {
+      if (!x || !x.recording_mbid || seen.has(x.recording_mbid)) return;
+      seen.add(x.recording_mbid); rows.push({ mbid: x.recording_mbid, source: x.source, tags: pair });
+    });
+    for (const band of POP_BANDS) add(await lbFetch('lb-radio/tags?' + tagQuery(tags, band), signal), tags);
+    if (tags.length > 2 && rows.length < 20) {
+      for (const t of tags.slice(1)) add(await lbFetch('lb-radio/tags?' + tagQuery([tags[0], t], [0, 100]), signal), [tags[0], t]);
+    }
+    return rows;
+  }
+
+  /** Names for recording ids (40 per request). */
+  async function lbNames(mbids, signal) {
+    const out = {};
+    for (let i = 0; i < mbids.length; i += 40) {
+      const d = await lbFetch('metadata/recording/?recording_mbids=' + mbids.slice(i, i + 40).join(',') + '&inc=artist', signal);
+      Object.keys(d || {}).forEach(id => {
+        const v = d[id] || {}, rec = v.recording || {}, art = v.artist || {};
+        if (rec.name && art.name) out[id] = { title: rec.name, artist: art.name, artistId: ((art.artists || [])[0] || {}).artist_mbid || '' };
+      });
+    }
+    return out;
+  }
+
+  // DJ mixes and medleys ("A / B / C – x / y / z", long artist lists) aren't songs to listen to.
+  const isMedley = n => / \/ /.test(n.title) || / \/ /.test(n.artist) || n.artist.length > 80 || (n.artist.match(/,/g) || []).length >= 3 || /\bmixtape\b|\bcontinuous mix\b|\bdj mix\b/i.test(n.title);
+
+  /** Order ListenBrainz rows: songs tagged themselves, then by artist, then (only to reach LB_ALBUM_FILL) by album; at most LB_PER_ARTIST per artist. */
+  function rankLb(rows, names, max, perArtist) {
+    const ranked = rows.map((r, i) => ({ r, i })).filter(x => names[x.r.mbid])
+      .sort((a, b) => (SOURCE_RANK[a.r.source] ?? 3) - (SOURCE_RANK[b.r.source] ?? 3) || a.i - b.i);
+    // Album tags: a real blend album returns several songs by its artist; a many-genre compilation returns one song per artist.
+    const albumHits = {};
+    ranked.forEach(({ r }) => { if (r.source === 'release-group') { const n = names[r.mbid], a = n.artistId || norm(n.artist); albumHits[a] = (albumHits[a] || 0) + 1; } });
+    const per = {}, out = [], seenSong = new Set();
+    for (const { r } of ranked) {
+      const n = names[r.mbid], a = n.artistId || norm(n.artist), k = norm(n.artist) + '|' + norm(n.title);
+      if (isMedley(n)) continue;
+      if (r.source === 'release-group' && (albumHits[a] || 0) < 2) continue;
+      if (seenSong.has(k) || (per[a] || 0) >= (perArtist || SIM.LB_PER_ARTIST)) continue;
+      if (r.source === 'release-group' && out.length >= SIM.LB_ALBUM_FILL) break;
+      seenSong.add(k); per[a] = (per[a] || 0) + 1;
+      out.push({ artist: n.artist, title: n.title, mbid: r.mbid, lbSource: r.source, lbTags: r.tags, platform_ids: {} });
+      if (out.length >= (max || SIM.LB_MAX)) break;
+    }
+    return out;
+  }
+
+  async function searchListenBrainz({ genres, signal }) {
+    const rows = await lbTagged(genres, signal);
+    if (!rows.length) return [];
+    // Names for the reliable rows first (song and artist tags), then some album-tag rows to top up.
+    const pick = rows.filter(r => r.source !== 'release-group').concat(rows.filter(r => r.source === 'release-group').slice(0, 40)).slice(0, 160);
+    const names = await lbNames(pick.map(r => r.mbid), signal);
+    return rankLb(rows, names);
+  }
+
   // ---------- merge, rank, links ----------
 
   const norm = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -240,6 +332,24 @@
     return list.slice(0, max || SIM.MAX_RESULTS);
   }
 
+  /** MusicAtlas entries (from merge) plus ListenBrainz songs. A song both found is marked as both. Order: found by
+      both or near 2+ seeds, then MusicAtlas and ListenBrainz alternating. */
+  function combine(atlas, lb, max) {
+    const key = m => norm(m.artist) + '|' + norm(m.title);
+    const byKey = new Map();
+    const list = (atlas || []).map(e => { const x = Object.assign({ lb: null }, e); byKey.set(key(e.match), x); return x; });
+    const lbOnly = [];
+    (lb || []).forEach(m => {
+      const hit = byKey.get(key(m));
+      if (hit) { if (!hit.lb) { hit.lb = m; hit.match = Object.assign({}, hit.match, { mbid: m.mbid }); } return; }
+      const x = { match: m, seeds: [], best: 0, lb: m }; byKey.set(key(m), x); lbOnly.push(x);
+    });
+    const top = list.filter(e => e.lb || e.seeds.length > 1), rest = list.filter(e => !(e.lb || e.seeds.length > 1));
+    const out = top.slice();
+    for (let i = 0; i < Math.max(rest.length, lbOnly.length); i++) { if (rest[i]) out.push(rest[i]); if (lbOnly[i]) out.push(lbOnly[i]); }
+    return out.slice(0, max || 50);
+  }
+
   const ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
   /** Embed and link-out addresses for a match: Spotify first, then YouTube, else a Spotify search link. */
   function links(m) {
@@ -253,9 +363,14 @@
     if (yt) q.set('youtube', 'https://www.youtube.com/watch?v=' + yt);
     q.set('from', 'randomash');
     out.blueprint = SIM.BLUEPRINT_URL + '?' + q.toString();
-    if (!out.open.length) out.open.push({ label: 'Search Spotify', href: 'https://open.spotify.com/search/' + encodeURIComponent(((m && m.artist) || '') + ' ' + ((m && m.title) || '')) });
+    const MBID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    const findQ = encodeURIComponent(((m && m.artist) || '') + ' ' + ((m && m.title) || ''));
+    if (!yt && !out.embed) out.open.push({ label: 'Search YouTube', href: 'https://www.youtube.com/results?search_query=' + findQ });
+    if (m && MBID.test(m.mbid || '')) out.open.push({ label: 'MusicBrainz', href: 'https://musicbrainz.org/recording/' + m.mbid });
+    if (!sp) out.open.unshift({ label: 'Search Spotify', href: 'https://open.spotify.com/search/' + findQ });
     return out;
   }
 
-  return { SIM, SimilarError, seedPrompt, parseSeeds, pickTextModel, askSeeds, readRpc, parseSimilar, mcpClient, searchAll, merge, links };
+  return { SIM, SimilarError, seedPrompt, parseSeeds, pickTextModel, askSeeds, readRpc, parseSimilar, mcpClient, searchAll, merge, links,
+    lbTag, rankLb, searchListenBrainz, combine };
 });

@@ -1,6 +1,6 @@
 # Randomash
 
-A genre blender for Google's **Lyria 3** music model. Pick genres from a large list, shape them with a few controls, watch the Lyria prompt update live, and generate 30-second clips or full songs. Stems are optional, and results can be trimmed into loops. The app runs entirely in the browser, with no server and no build step, so it can be hosted on GitHub Pages.
+A genre blender for Google's **Lyria 3** music model, and for **ACE-Step 1.5** running on your own RunPod pod. Pick genres from a large list, shape them with a few controls, watch the Lyria prompt update live, and generate 30-second clips or full songs. Stems are optional, and results can be trimmed into loops. The app runs entirely in the browser, with no server and no build step, so it can be hosted on GitHub Pages.
 
 ## Setup
 
@@ -8,7 +8,7 @@ A genre blender for Google's **Lyria 3** music model. Pick genres from a large l
 
 1. In the repository on GitHub, open **Settings → Pages**, set **Source** to *Deploy from a branch*, and choose `main` and `/ (root)`.
 2. Open `https://gp-songtools.github.io/gp-randomash/`.
-3. Click **Settings**, paste a Gemini API key, and tick **Remember** if you want it kept in this browser.
+3. Click **API keys & settings**, paste a Gemini API key, and tick **Remember** if you want it kept in this browser.
 
 ### Locally
 
@@ -27,6 +27,34 @@ Then open `http://localhost:8000/gp-randomash/`. Opening `index.html` straight f
 - The key lives only in your browser. It is held in memory, or in localStorage if **Remember** is ticked. It is sent only to `generativelanguage.googleapis.com`, in the `x-goog-api-key` header. It is never committed and never appears in a URL.
 - Because the page is public, **restrict the key** in Google Cloud Console. Set the API restriction to *Generative Language API*, and the application restriction to *HTTP referrers*: `https://gp-songtools.github.io/*` and `http://localhost:8000/*`.
 
+### ACE-Step (your own pod)
+
+ACE-Step 1.5 is the second engine. It runs on a RunPod pod you control, so there is no per-clip charge (RunPod bills the pod by the hour while it runs).
+
+1. Start the pod and its ACE-Step API server (port 8000).
+2. Under **API keys & settings → ACE-Step pod**, enter the **pod address**, like `https://<pod-id>-8000.proxy.runpod.net` (or `http://localhost:8000` for a pod on your own computer). Only RunPod proxy addresses and localhost are accepted.
+3. Paste the **pod API key**. It is in `/workspace/.ace_env` on the pod. Tick **Remember on this device** to keep it in this browser (`randomash.acekey.v1`); the address, model and steps are saved without the key (`randomash.ace.v1`).
+4. Press **Check pod**. It shows whether the pod is online and which models are loaded, and fills the **Model** menu. Leave the model on *Pod default*, or pick one (for example `acestep-v15-xl-sft` at 50 steps, or `acestep-v15-xl-turbo` at 8). **Steps** left blank means 8 for turbo models and 50 for the others.
+5. Choose **ACE-Step · your pod** in the **Engine** switch above Generate.
+
+**Allow this website on the pod (CORS).** The pod only accepts browser requests from `localhost` and `127.0.0.1`. Randomash on localhost works with no setup. For the GitHub Pages site, run this once in the ACE-Step folder on the pod and restart the API server (the settings panel has a copy button):
+
+```bash
+sed -i 's#allow_origins=\["null", "http://localhost", "http://127.0.0.1"\]#allow_origins=["null", "http://localhost", "http://127.0.0.1", "https://gp-songtools.github.io"]#' acestep/api/route_setup.py
+```
+
+Redo it if the pod's code is replaced or the pod is rebuilt. Until then the page shows that the pod is blocking this site.
+
+**What is sent where.** The pod key goes only to the pod address, in an `Authorization: Bearer` header, and only if the address is a RunPod proxy or localhost. The request (style tags, duration, seed, BPM, key, model, steps) goes to `POST <pod>/release_task`; the page then asks `POST <pod>/query_result` every 3 seconds and downloads the finished MP3 from the pod. Nothing goes to Google. The Lyria prepay balance is never charged or checked for ACE-Step runs.
+
+**What differs from Lyria.**
+- **Duration** is a slider from 10 seconds to 10 minutes (the Length control is for Lyria).
+- The prompt becomes **ACE-Step tags**: comma-separated styles, instruments and mood. Tempo and key travel in their own fields, not in the tags.
+- There are **no vocals**: ACE-Step tracks are always instrumental, so the Vocals option is hidden (your tick returns when you switch back to Lyria).
+- **Stems** still work (four separate pod runs: drums, bass, chords and pads, melody), and so does the gp-master splitter.
+- Switching engine rebuilds the prompt; edits made for the other engine are dropped.
+- **Download song spec (loop)** for Suno keeps working and uses the Lyria-style sentence.
+
 ### Dry run (start here)
 
 **Dry run** is on by default. It shows the exact request (endpoint, body, seed) and the cost a live run would incur, and calls nothing. Turn it off in the header when you're ready for real generations. Adding `?dry=1` to the URL forces it on.
@@ -41,7 +69,7 @@ node tools/dry-run.js 5
 
 **Example blend.** Select **Try this blend** to load deep house and neo-soul into the current mix and see the composed Lyria prompt. Loading the blend does not generate audio.
 
-**Header.** It has the app name, the **Dry run** switch, and **Settings**. That button opens the settings panel: the key field with Show, Forget and Remember, the output-folder chooser, and the model ID with its estimated price per clip.
+**Header.** It has the app name, the **Dry run** switch, and **API keys & settings**. That button opens the settings panel: the Gemini key field with Show, Forget and Remember, the output-folder chooser, the model IDs with their estimated prices, and the ACE-Step pod block. A small dot on the button means the selected engine has no key yet.
 
 **Field help.** Every field has a small ⓘ next to its label. Hover over it, or tab to it with the keyboard, for a short explanation of what the field does and how it affects the prompt or the cost. On a phone, tap ⓘ to open the explanation and tap again, or anywhere else, to close it.
 
@@ -149,6 +177,7 @@ gp-randomash/
 ├── app.js            UI: picker, controls, prompt, generation, players, history
 ├── mix.js            genre index, clash scores, Surprise me, prompt template (browser + Node)
 ├── lyria.js          Lyria/Gemini client: config, retries, refusal handling, response parsing
+├── ace.js            ACE-Step pod client: config, address check, polling, errors (browser + Node)
 ├── store.js          IndexedDB history and audio, output folder, history.json import/export
 ├── similar.js        Songs like this mix: Gemini seed songs, MusicAtlas client, merge and preview links (browser + Node)
 ├── split.html        bridge that runs gp-master's splitter, unmodified, from the sibling site
@@ -174,5 +203,6 @@ gp-master runs its MDX-Net models only in the browser, through Web Workers and o
 ## Limits
 
 - Lyria prompts are English only, and outputs carry Google's SynthID watermark.
+- ACE-Step needs your own running pod, and the pod must allow this site (see above). Its tracks are instrumental only.
 - Seeds make a recipe repeatable only as far as the model honors them.
 - Separate stem generations are independent clips and may drift in timing or key.

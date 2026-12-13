@@ -2,6 +2,21 @@
 
 All notable changes to Randomash, newest first. The app has no version numbers, so entries are grouped by date.
 
+## 2026-12-13 — ACE-Step engine
+
+### Added
+
+- **ACE-Step as a second engine.** Choose **ACE-Step · your pod** next to Lyria 3 and Randomash generates on your own RunPod pod, with no per-clip charge. Enter the pod address and key under **API keys & settings**, use **Check pod** to see the loaded models, and pick a model and step count if you want to.
+- **Duration slider** for ACE-Step, from 10 seconds to 10 minutes.
+- ACE-Step uses style tags instead of a sentence, always makes instrumentals, and still supports stems and the gp-master splitter. Your Lyria prepay balance is never touched by ACE-Step runs.
+- A copy-ready command in settings that lets the GitHub Pages site talk to your pod (it always works on localhost).
+- History shows ACE-Step runs with their duration, and restoring one brings the engine and duration back.
+
+### Changed
+
+- The header button is now **API keys & settings**, with a small dot when the selected engine still needs a key.
+- Help text for the prompt, stems, splitter, Generate and Dry run now covers both engines.
+
 ## 2026-12-01 — Songs like this mix
 
 ### Added

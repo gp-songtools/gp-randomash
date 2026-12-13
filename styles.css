@@ -362,3 +362,18 @@ button, a { -webkit-tap-highlight-color: var(--recipe); }
 .simlist .badge.src{font-size:.75rem;vertical-align:1px}
 .simlist .badge.src.both{border-color:var(--ac);color:var(--ac)}
 #simCredit a{color:var(--ac)}
+
+/* ACE-Step engine and pod settings */
+:root { --dot: #ffcf70; }
+.small-title { font-size: 1.1rem; margin: 0 0 8px; }
+.hint.err { color: var(--warn); }
+#aceBlock .lbl { margin-bottom: 4px; }
+#aceModel { max-width: 100%; }
+details.cors { margin-top: 12px; border-top: 1px solid var(--ln); padding-top: 8px; }
+details.cors summary { cursor: pointer; font-weight: 600; }
+.cmdbox { background: var(--soft); border-radius: 8px; padding: 10px; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; user-select: all; }
+#aceDurRow output, #aceDurRow .label-line output { min-width: 3.2em; }
+#setBtn { position: relative; }
+#setBtn.needs-key { border-color: var(--nav-text); }
+.keydot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--dot); margin-left: 8px; box-shadow: 0 0 0 2px var(--nav); }
+@media (min-width: 1100px) { .setgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

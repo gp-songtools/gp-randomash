@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Randomash</title>
-<meta name="description" content="Blend genres, shape a Lyria 3 prompt, and generate clips, songs and stems, instrumental or with vocals, with the Gemini API.">
+<meta name="description" content="Blend genres, shape a prompt, and generate clips, songs and stems with Google's Lyria 3 (Gemini API) or ACE-Step on your own RunPod pod.">
 <link rel="icon" href="dice.svg" type="image/svg+xml">
 <meta name="theme-color" content="#142e2b">
 <link rel="preload" href="fonts/outfit.woff2" as="font" type="font/woff2" crossorigin>
@@ -19,7 +19,7 @@
         <input type="checkbox" id="dry" name="dry"><span class="track"></span><span>Dry run <small>No API call</small></span>
       </label>
       <button type="button" class="info" data-info="dry"></button>
-      <button class="ghost" id="setBtn" aria-expanded="false" aria-controls="setPanel">Settings</button>
+      <button class="ghost" id="setBtn" aria-expanded="false" aria-controls="setPanel">API keys &amp; settings<span class="keydot" id="keyDot" hidden aria-hidden="true"></span></button>
     </div>
   </nav>
 </header>
@@ -53,6 +53,32 @@
       <p class="hint" id="folderNote">With a folder chosen (Chrome or Edge), each run is written to <code>output/&lt;timestamp&gt;_&lt;slug&gt;/</code> and <code>history.json</code> is kept up to date there.</p>
       <p class="hint" id="modelInfo"></p>
     </div>
+    <div id="aceBlock">
+      <h2 class="section-title small-title">ACE-Step pod</h2>
+      <div class="label-line"><label class="lbl" for="acePodUrl">Pod address</label> <button type="button" class="info" data-info="acePod"></button></div>
+      <input type="text" id="acePodUrl" name="acePodUrl" autocomplete="off" spellcheck="false" inputmode="url" placeholder="https://&lt;pod-id&gt;-8000.proxy.runpod.net" aria-describedby="acePodErr">
+      <p class="hint err" id="acePodErr" role="alert" hidden></p>
+      <div class="label-line"><label class="lbl" for="aceKey" style="margin-top:14px">Pod API key</label> <button type="button" class="info" data-info="aceKey"></button></div>
+      <div class="row">
+        <input type="password" id="aceKey" name="aceKey" autocomplete="off" spellcheck="false" placeholder="Paste the pod key">
+        <button class="ghost" id="aceKeyShow" type="button">Show</button>
+        <button class="ghost" id="aceKeyForget" type="button">Forget</button>
+      </div>
+      <div class="check-line"><label class="chk"><input type="checkbox" id="aceRemember" name="aceRemember"><span>Remember on this device<small>Saved in this browser’s storage for this site. Unticked, the key lasts until you close the page. It is sent only to the pod address above, in a request header.</small></span></label> <button type="button" class="info" data-info="aceRemember"></button></div>
+      <div class="row" style="margin-top:10px"><button class="ghost" id="aceCheck" type="button">Check pod</button><button type="button" class="info" data-info="aceCheck"></button></div>
+      <p class="hint" id="aceCheckOut" role="status"></p>
+      <div class="label-line"><label class="lbl" for="aceModel" style="margin-top:10px">Model</label> <button type="button" class="info" data-info="aceModel"></button></div>
+      <select id="aceModel" name="aceModel"><option value="">Pod default</option></select>
+      <div class="label-line"><label class="lbl" for="aceSteps" style="margin-top:10px">Steps</label> <button type="button" class="info" data-info="aceSteps"></button></div>
+      <input type="number" id="aceSteps" name="aceSteps" autocomplete="off" min="1" max="200" step="1" inputmode="numeric" placeholder="Auto: 8 for turbo, 50 otherwise" style="max-width:260px">
+      <details class="cors">
+        <summary>Allow this website on the pod (CORS) <button type="button" class="info" data-info="aceCors"></button></summary>
+        <p class="hint">The pod only accepts browser requests from <code>localhost</code> and <code>127.0.0.1</code>, so Randomash works there with no setup. To use this website from the internet, add its address to the pod’s allowed list: open the pod’s terminal, go to the ACE-Step folder and run</p>
+        <pre class="cmdbox" id="aceCorsCmd"></pre>
+        <div class="row"><button class="ghost small" id="aceCorsCopy" type="button">Copy command</button></div>
+        <p class="hint">Then restart the ACE-Step API server. Redo this if the pod’s code is replaced or the pod is rebuilt.</p>
+      </details>
+    </div>
   </div>
   <p id="settingsStatus" class="status" role="status"></p>
 </section>
@@ -61,7 +87,7 @@
   <div class="intro">
     <div>
       <h1>Find your next sound.</h1>
-      <p>Blend genres and shape the tempo, mood, and arrangement. Generate a clip with Lyria or download a song spec for Suno.</p>
+      <p>Blend genres and shape the tempo, mood, and arrangement. Generate with Lyria 3 or with ACE-Step on your own pod, or download a song spec for Suno.</p>
     </div>
     <section class="example" aria-labelledby="example-title">
       <div class="example-copy">
@@ -142,7 +168,7 @@
   <section class="card prompt" id="prompt-section" tabindex="-1" aria-labelledby="prompt-title">
     <h2 class="section-title" id="prompt-title">Prompt &amp; output</h2>
     <div class="row">
-      <div class="label-line"><label class="lbl" for="prompt">Lyria prompt</label> <button type="button" class="info" data-info="prompt"></button></div>
+      <div class="label-line"><label class="lbl" for="prompt" id="promptLbl">Lyria prompt</label> <button type="button" class="info" data-info="prompt"></button></div>
       <span class="badge" id="promptState">live</span>
       <span class="spacer"></span>
       <button class="link" id="promptReset" type="button" hidden>Reset to composed prompt</button>
@@ -151,11 +177,20 @@
     <p class="hint">US English only. Describe styles and instruments; don’t name real artists or ask to imitate a voice. Editing the text stops live updates until you reset.</p>
 
     <div class="genrow">
-      <span class="lbl" style="margin-top:6px">Length <button type="button" class="info" data-info="length"></button></span>
-      <div class="seg" id="lengthSeg" role="radiogroup" aria-label="Length"></div>
-      <p class="hint" id="lengthNote"></p>
-      <div class="check-line"><label class="chk"><input type="checkbox" id="vocals" name="vocals"><span>Vocals<small>Lyria sings, writing its own lyrics. Off, the track is instrumental.</small></span></label> <button type="button" class="info" data-info="vocals"></button></div>
-      <div class="check-line"><label class="chk"><input type="checkbox" id="stems" name="stems"><span>Stems<small>Separate generations with role prompts (drums, bass, chords and pads, melody, plus vocals when Vocals is ticked) sharing tempo, key and seed. They are separate clips, so they may not line up perfectly.</small></span></label> <button type="button" class="info" data-info="stems"></button></div>
+      <span class="lbl" style="margin-top:6px" id="engineLbl">Engine <button type="button" class="info" data-info="engine"></button></span>
+      <div class="seg" id="engineSeg" role="radiogroup" aria-labelledby="engineLbl"></div>
+      <div id="lengthWrap">
+        <span class="lbl" style="margin-top:12px">Length <button type="button" class="info" data-info="length"></button></span>
+        <div class="seg" id="lengthSeg" role="radiogroup" aria-label="Length"></div>
+        <p class="hint" id="lengthNote"></p>
+      </div>
+      <div id="aceDurRow" hidden>
+        <div class="label-line" style="margin-top:12px"><label class="lbl" for="aceDur">Duration</label> <output id="aceDurV"></output> <button type="button" class="info" data-info="aceDuration"></button></div>
+        <input type="range" id="aceDur" name="aceDur" min="10" max="600" step="5">
+        <p class="hint">ACE-Step makes any length from 10 s to 10 min; longer takes longer to generate.</p>
+      </div>
+      <div class="check-line" id="vocalsRow"><label class="chk"><input type="checkbox" id="vocals" name="vocals"><span>Vocals<small>Lyria sings, writing its own lyrics. Off, the track is instrumental.</small></span></label> <button type="button" class="info" data-info="vocals"></button></div>
+      <div class="check-line"><label class="chk"><input type="checkbox" id="stems" name="stems"><span>Stems<small>Separate generations with role prompts (drums, bass, chords and pads, melody, plus vocals with Lyria when Vocals is ticked) sharing tempo, key and seed. They are separate clips, so they may not line up perfectly.</small></span></label> <button type="button" class="info" data-info="stems"></button></div>
       <div class="check-line"><label class="chk sub" id="splitRow"><input type="checkbox" id="split" name="split" disabled><span>Use the gp-master stem splitter instead<small>One generation, then drums, bass and “other” are separated in this browser by gp-master. Downloads about 60 MB of models the first time; a full song takes several minutes to split.</small></span></label> <button type="button" class="info" data-info="split"></button></div>
     </div>
     <div class="go">
@@ -214,6 +249,7 @@
 
 <script src="mix.js"></script>
 <script src="lyria.js"></script>
+<script src="ace.js"></script>
 <script src="store.js"></script>
 <script src="similar.js"></script>
 <script src="app.js"></script>

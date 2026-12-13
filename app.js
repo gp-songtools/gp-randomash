@@ -1,9 +1,10 @@
-/* Randomash UI. Depends on mix.js (Mix), lyria.js (Lyria), store.js (Store). */
+/* Randomash UI. Depends on mix.js (Mix), lyria.js (Lyria), ace.js (Ace), store.js (Store). */
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const UIKEY = 'randomash.ui.v1', KEYKEY = 'randomash.key.v1', BALKEY = 'randomash.balance.v1';
+  const ACEKEY = 'randomash.acekey.v1', ACECFG = 'randomash.ace.v1';
   const lsGet = k => { try { return localStorage.getItem(k); } catch (_) { return null; } };
   const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (_) {} };
   const qs = new URLSearchParams(location.search);
@@ -14,30 +15,36 @@
   const S = {
     genres: [], tempo: 120, energy: 50, mood: 'cinematic', key: 'minor', root: '', mode: '', arrangement: 'none',
     seed: randSeed(), seedRandom: true, vocals: false, stems: false, split: false, dry: true, length: Lyria.LYRIA.DEFAULT_LENGTH,
+    engine: 'lyria', aceSeconds: Ace.ACE.DURATION.def,
     promptEdited: false, prompt: ''
   };
   let tempoTouched = false, busy = false, abortCtl = null, currentRunId = null, apiKey = '';
+  // ACE-Step pod: address, model and steps are saved in randomash.ace.v1; the key only when Remember is ticked.
+  let aceKeyVal = '', aceCfg = { url: '', model: '', steps: 0 }, aceDefaultModel = '';
 
   function randSeed() { return Math.floor(Math.random() * 2147483647); }
   const LEN = () => Lyria.lengthOf(S.length);
   const unitCost = () => LEN().costUsd;
   // State as the prompt template sees it: adds the length wording for the chosen option.
-  const ps = () => Object.assign({}, S, { lengthText: LEN().promptLength });
+  const isAce = () => S.engine === 'ace';
+  // Vocals only exist for Lyria; S.vocals is kept so switching back restores the tick.
+  const vocalsOn = () => S.vocals && !isAce();
+  const ps = () => Object.assign({}, S, { lengthText: LEN().promptLength, vocals: vocalsOn() });
+  const clock = sec => Ace.clock(sec * 1000);
   // The vocal style the primary genre brings (genre's own, else its family's).
   const primaryVocals = () => Mix.vocalStyle(IDX && IDX.byId[S.genres[0]]);
 
   // ---------- boot ----------
   async function boot() {
     $('modelInfo').innerHTML = Object.values(Lyria.LYRIA.LENGTHS).map(L =>
-      `${esc(L.label)}: <code>${esc(L.ids[0])}</code>${L.ids.length > 1 ? ` (falls back to <code>${esc(L.ids.slice(1).join(', '))}</code>)` : ''}, about $${L.costUsd.toFixed(2)} each`).join('<br>');
+      `${esc(L.label)}: <code>${esc(L.ids[0])}</code>${L.ids.length > 1 ? ` (falls back to <code>${esc(L.ids.slice(1).join(', '))}</code>)` : ''}, about $${L.costUsd.toFixed(2)} each`).join('<br>')
+      + '<br>ACE-Step: the model on your own pod (Pod default, or pick one under ACE-Step pod), any length from 10 s to 10 min, no per-clip charge';
+    $('aceCorsCmd').textContent = Ace.ACE.CORS_SNIPPET;
     let cat;
     try { cat = await (await fetch('genres.json', { cache: 'no-cache' })).json(); }
     catch (e) { setStatus('Could not load genres.json. Serve this folder over http(s); opening the file directly does not work.', 'err'); return; }
     IDX = Mix.index(cat);
-    $('prompt').placeholder = Mix.composePrompt(IDX, {
-      ...ps(), genres: EXAMPLE_GENRES, tempo: Mix.defaultTempo(IDX.byId[EXAMPLE_GENRES[0]])
-    });
-    buildControls(); buildPicker(); loadUI(); loadKey(); wire();
+    buildControls(); buildPicker(); loadUI(); loadKey(); loadAce(); wire();
     if (qs.get('dry') === '1') S.dry = true;
     applyStateToControls(); renderAll();
     renderBalance();
@@ -56,6 +63,8 @@
       if (Mix.MODES.some(m => m.id === u.mode)) S.mode = u.mode;
       if (u.arrangement in Mix.ARRANGEMENTS) S.arrangement = u.arrangement;
       if (Lyria.LYRIA.LENGTHS[u.length]) S.length = u.length;
+      if (u.engine === 'ace' || u.engine === 'lyria') S.engine = u.engine;
+      if (Number.isFinite(u.aceSeconds)) S.aceSeconds = aceSecs(u.aceSeconds);
       for (const k of ['seedRandom', 'vocals', 'stems', 'split', 'dry', 'promptEdited']) if (typeof u[k] === 'boolean') S[k] = u[k];
       if (typeof u.prompt === 'string') S.prompt = u.prompt;
       tempoTouched = !!u.tempoTouched;
@@ -68,6 +77,46 @@
   function loadKey() {
     const k = lsGet(KEYKEY);
     if (k) { apiKey = k; $('key').value = k; $('keyRemember').checked = true; }
+  }
+  const aceSecs = v => { const D = Ace.ACE.DURATION; return Math.max(D.min, Math.min(D.max, Math.round(v / D.step) * D.step)); };
+  function loadAce() {
+    try {
+      const c = JSON.parse(lsGet(ACECFG) || 'null');
+      if (c && typeof c === 'object') {
+        if (typeof c.url === 'string' && Ace.podOrigin(c.url)) aceCfg.url = Ace.podOrigin(c.url);
+        if (typeof c.model === 'string' && /^[\w.\-]{0,80}$/.test(c.model)) aceCfg.model = c.model;
+        if (Number.isInteger(c.steps) && c.steps >= 1 && c.steps <= 200) aceCfg.steps = c.steps;
+      }
+    } catch (_) {}
+    const k = lsGet(ACEKEY);
+    if (k) { aceKeyVal = k; $('aceKey').value = k; $('aceRemember').checked = true; }
+    $('acePodUrl').value = aceCfg.url; $('aceSteps').value = aceCfg.steps || '';
+    setModelOptions([], aceCfg.model);
+  }
+  const saveAce = () => lsSet(ACECFG, JSON.stringify(aceCfg));
+  // Fill the model menu: Pod default, the models the pod reported, and the saved choice even when not listed.
+  function setModelOptions(names, selected) {
+    const list = [...new Set(names.concat(selected ? [selected] : []))];
+    $('aceModel').innerHTML = '<option value="">Pod default</option>' + list.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    $('aceModel').value = selected || '';
+  }
+  const aceReady = () => !!Ace.podOrigin(aceCfg.url) && !!aceKeyVal;
+  // Mark the Settings button when the chosen engine has no credentials yet.
+  function renderKeyMarker() {
+    const need = isAce() ? !aceReady() : !apiKey, b = $('setBtn');
+    $('keyDot').hidden = !need;
+    b.classList.toggle('needs-key', need);
+    if (need) b.setAttribute('aria-label', 'API keys & settings: ' + (isAce() ? (Ace.podOrigin(aceCfg.url) ? 'pod API key needed' : 'pod address and key needed') : 'Gemini API key needed'));
+    else b.removeAttribute('aria-label');
+  }
+  function openSettings(focusId) {
+    $('setPanel').hidden = false; $('setBtn').setAttribute('aria-expanded', true);
+    if (focusId) $(focusId).focus();
+  }
+  const aceModelNow = () => aceCfg.model || '';
+  function aceBody(prompt) {
+    return Ace.requestBody({ prompt, duration: S.aceSeconds, seed: S.seed, bpm: S.tempo, keyScale: Mix.specKey(S),
+      model: aceModelNow(), steps: aceCfg.steps || Ace.stepsFor(aceModelNow() || aceDefaultModel) });
   }
 
   // ---------- prepay balance (estimate) ----------
@@ -111,6 +160,9 @@
     $('keyFeel').innerHTML = Object.keys(kf).map(k => `<label><input type="radio" name="keyFeel" value="${k}"><span>${kf[k]}</span></label>`).join('');
     $('root').innerHTML = '<option value="">Any key (Lyria chooses)</option>' + Mix.KEY_ROOTS.map(r => `<option value="${r.id}">${r.ui}</option>`).join('');
     $('mode').innerHTML = '<option value="">Any mode (Lyria chooses)</option>' + Mix.MODES.map(m => `<option value="${m.id}">${m.name} · ${m.mood}</option>`).join('');
+    $('engineSeg').innerHTML = [['lyria', 'Lyria 3 · Google'], ['ace', 'ACE-Step · your pod']].map(([k, t]) =>
+      `<label><input type="radio" name="engine" value="${k}"><span>${esc(t)}</span></label>`).join('');
+    $('aceDur').min = Ace.ACE.DURATION.min; $('aceDur').max = Ace.ACE.DURATION.max; $('aceDur').step = Ace.ACE.DURATION.step;
     $('lengthSeg').innerHTML = Object.entries(Lyria.LYRIA.LENGTHS).map(([k, L]) =>
       `<label><input type="radio" name="length" value="${k}"><span>${esc(L.label)} · ${esc(L.detail)} · $${L.costUsd.toFixed(2)}</span></label>`).join('');
     const ar = { none: 'None', buildup: 'Build-up', drop: 'Drop', stripped: 'Stripped-down', loop: 'Loop-friendly' };
@@ -129,6 +181,8 @@
     $('tempo').value = S.tempo; $('energy').value = S.energy; $('mood').value = S.mood; $('arr').value = S.arrangement; $('root').value = S.root; $('mode').value = S.mode;
     const r = document.querySelector(`#keyFeel input[value="${S.key}"]`); if (r) r.checked = true;
     const l = document.querySelector(`#lengthSeg input[value="${S.length}"]`); if (l) l.checked = true;
+    const en = document.querySelector(`#engineSeg input[value="${S.engine}"]`); if (en) en.checked = true;
+    $('aceDur').value = S.aceSeconds;
     $('seed').value = S.seed; $('seedRandom').checked = S.seedRandom;
     $('vocals').checked = S.vocals; $('stems').checked = S.stems; $('split').checked = S.split; $('dry').checked = S.dry;
     if (S.promptEdited) $('prompt').value = S.prompt;
@@ -153,7 +207,7 @@
   }
 
   // ---------- render ----------
-  function renderAll() { renderChips(); renderMix(); renderControls(); renderPrompt(); renderCost(); saveUI(); }
+  function renderAll() { renderChips(); renderMix(); renderControls(); renderPrompt(); renderCost(); renderKeyMarker(); saveUI(); }
 
   function renderChips() {
     const pos = {}; S.genres.forEach((id, i) => pos[id] = i + 1);
@@ -198,14 +252,21 @@
     $('split').disabled = !S.stems;
     document.body.classList.toggle('dry', S.dry);
     $('modeRow').hidden = S.key !== 'modal';
+    const ace = isAce();
+    $('lengthWrap').hidden = ace; $('aceDurRow').hidden = !ace; $('vocalsRow').hidden = ace;
+    $('aceDurV').textContent = clock(S.aceSeconds);
+    $('aceDur').setAttribute('aria-valuetext', clock(S.aceSeconds));
+    $('promptLbl').textContent = ace ? 'ACE-Step tags' : 'Lyria prompt';
     $('lengthNote').textContent = S.length === 'full'
       ? 'Full songs cost twice as much and take longer to generate. There is no exact-length setting; the model decides, typically 2–3 minutes.'
       : 'Clips are always 30 seconds. Use Trim on a result to cut a shorter loop (the full clip is still billed).';
   }
 
-  function composed() { return Mix.composePrompt(IDX, ps()); }
+  function composed() { return isAce() ? Mix.aceTags(IDX, S) : Mix.composePrompt(IDX, ps()); }
 
   function renderPrompt() {
+    const ex = { ...ps(), genres: EXAMPLE_GENRES, tempo: Mix.defaultTempo(IDX.byId[EXAMPLE_GENRES[0]]) };
+    $('prompt').placeholder = isAce() ? Mix.aceTags(IDX, ex) : Mix.composePrompt(IDX, ex);
     if (!S.promptEdited) { S.prompt = composed(); $('prompt').value = S.prompt; }
     const st = $('promptState');
     st.textContent = S.promptEdited ? 'Edited' : S.genres.length ? 'Live' : 'Example preview';
@@ -215,9 +276,16 @@
 
   function plannedCalls() {
     if (!S.stems || S.split) return 1;
-    return Mix.rolesFor(S).length;
+    return Mix.rolesFor(ps()).length;
   }
   function renderCost() {
+    if (isAce()) {
+      $('cost').textContent = (S.dry ? 'Dry run: no request sent. ' : '') + 'Runs on your ACE-Step pod. No per-clip charge; RunPod bills the pod by the hour while it runs.';
+      $('gen').disabled = busy || !$('prompt').value.trim();
+      $('specDl').disabled = !S.genres.length;
+      $('simGo').disabled = !!simCtl || !S.genres.length;
+      return;
+    }
     const n = plannedCalls(), usd = n * unitCost(), what = S.length === 'full' ? 'song' : 'clip';
     $('cost').textContent = S.dry
       ? `Dry run: no API call. A live run would be ${n} ${what}${n > 1 ? 's' : ''}, about $${usd.toFixed(2)}.`
@@ -294,6 +362,15 @@
     $('root').onchange = e => { S.root = e.target.value; renderAll(); };
     $('mode').onchange = e => { S.mode = e.target.value; renderAll(); };
     $('arr').onchange = e => { S.arrangement = e.target.value; renderAll(); };
+    $('engineSeg').onchange = e => {
+      if (e.target.value === S.engine) return;
+      S.engine = e.target.value;
+      const reset = S.promptEdited;
+      S.promptEdited = false;
+      renderAll(); renderBalance();
+      setStatus(reset ? 'Prompt rebuilt for ' + (isAce() ? 'ACE-Step' : 'Lyria') + ': your edits to the other engine’s prompt were dropped.' : '');
+    };
+    $('aceDur').oninput = e => { S.aceSeconds = aceSecs(+e.target.value); renderControls(); saveUI(); };
     $('lengthSeg').onchange = e => {
       const from = LEN().promptLength;
       S.length = e.target.value;
@@ -331,10 +408,49 @@
 
     // settings panel
     $('setBtn').onclick = () => { const p = $('setPanel'); p.hidden = !p.hidden; $('setBtn').setAttribute('aria-expanded', !p.hidden); };
-    $('key').addEventListener('input', e => { apiKey = e.target.value.trim(); if ($('keyRemember').checked) lsSet(KEYKEY, apiKey || null); });
+    $('key').addEventListener('input', e => { apiKey = e.target.value.trim(); if ($('keyRemember').checked) lsSet(KEYKEY, apiKey || null); renderKeyMarker(); });
     $('keyRemember').onchange = e => lsSet(KEYKEY, e.target.checked && apiKey ? apiKey : null);
     $('keyShow').onclick = () => { const k = $('key'); k.type = k.type === 'password' ? 'text' : 'password'; $('keyShow').textContent = k.type === 'password' ? 'Show' : 'Hide'; };
-    $('keyForget').onclick = () => { apiKey = ''; $('key').value = ''; $('keyRemember').checked = false; lsSet(KEYKEY, null); setStatus('Key removed from this page and from this browser’s storage.', null, 'settingsStatus'); };
+    $('keyForget').onclick = () => { apiKey = ''; renderKeyMarker(); $('key').value = ''; $('keyRemember').checked = false; lsSet(KEYKEY, null); setStatus('Key removed from this page and from this browser’s storage.', null, 'settingsStatus'); };
+    // ACE-Step pod settings. The key goes only to an address Ace.podOrigin approves (checked again in ace.js).
+    const podErr = msg => { $('acePodErr').hidden = !msg; $('acePodErr').textContent = msg || ''; $('acePodUrl').setAttribute('aria-invalid', !!msg); };
+    const POD_BAD = 'That address is not allowed. Use the pod’s https address, like https://<pod-id>-8000.proxy.runpod.net, or http://localhost:8000 for a pod on this computer. The key is never sent anywhere else.';
+    const podUrlChanged = commit => {
+      const v = $('acePodUrl').value.trim(), o = v ? Ace.podOrigin(v) : '';
+      if (v && !o) { aceCfg.url = ''; podErr(POD_BAD); }
+      else { aceCfg.url = o || ''; podErr(''); if (commit && o) $('acePodUrl').value = o; }
+      saveAce(); renderKeyMarker();
+    };
+    $('acePodUrl').addEventListener('input', () => podUrlChanged(false));
+    $('acePodUrl').addEventListener('change', () => podUrlChanged(true));
+    $('aceKey').addEventListener('input', e => { aceKeyVal = e.target.value.trim(); if ($('aceRemember').checked) lsSet(ACEKEY, aceKeyVal || null); renderKeyMarker(); });
+    $('aceRemember').onchange = e => lsSet(ACEKEY, e.target.checked && aceKeyVal ? aceKeyVal : null);
+    $('aceKeyShow').onclick = () => { const k = $('aceKey'); k.type = k.type === 'password' ? 'text' : 'password'; $('aceKeyShow').textContent = k.type === 'password' ? 'Show' : 'Hide'; };
+    $('aceKeyForget').onclick = () => { aceKeyVal = ''; $('aceKey').value = ''; $('aceRemember').checked = false; lsSet(ACEKEY, null); renderKeyMarker(); setStatus('Pod key removed from this page and from this browser’s storage.', null, 'settingsStatus'); };
+    $('aceModel').onchange = e => { aceCfg.model = e.target.value; saveAce(); };
+    $('aceSteps').onchange = e => {
+      const n = Math.round(+e.target.value);
+      aceCfg.steps = e.target.value.trim() !== '' && n >= 1 && n <= 200 ? n : 0;
+      e.target.value = aceCfg.steps || ''; saveAce();
+    };
+    $('aceCheck').onclick = async () => {
+      const out = $('aceCheckOut'), say = (t, bad) => { out.textContent = t; out.style.color = bad ? 'var(--warn)' : ''; };
+      podUrlChanged(true);
+      if (!Ace.podOrigin(aceCfg.url)) { say('Enter the pod address first.', true); $('acePodUrl').focus(); return; }
+      if (!aceKeyVal) { say('Paste the pod API key first.', true); $('aceKey').focus(); return; }
+      $('aceCheck').disabled = true; say('Checking the pod…');
+      try {
+        const r = await Ace.status(aceCfg.url, aceKeyVal);
+        aceDefaultModel = r.defaultModel;
+        setModelOptions(r.models, aceCfg.model);
+        say('Online. ' + (r.models.length ? 'Loaded models: ' + r.models.join(', ') + (r.defaultModel ? ' (default ' + r.defaultModel + ')' : '') + '.' : 'The pod did not list its models; Pod default will be used.'));
+      } catch (e) { say(e.message || String(e), true); }
+      finally { $('aceCheck').disabled = false; }
+    };
+    $('aceCorsCopy').onclick = async () => {
+      try { await navigator.clipboard.writeText(Ace.ACE.CORS_SNIPPET); setStatus('Command copied.', null, 'settingsStatus'); }
+      catch (_) { const r = document.createRange(); r.selectNodeContents($('aceCorsCmd')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); setStatus('Select and copy the command shown.', null, 'settingsStatus'); }
+    };
     const balSet = () => {
       const v = Math.round(parseFloat($('balIn').value) * 100) / 100;
       if (!Number.isFinite(v) || v < 0) { setStatus('Enter the balance as a number, for example 4.12.', 'err', 'settingsStatus'); $('balIn').focus(); return; }
@@ -394,9 +510,10 @@
 
   function buildCalls(prompt) {
     if (!S.stems || S.split) return [{ role: 'mix', label: 'Full mix', prompt }];
-    return Mix.rolesFor(S).map(r => ({
+    return Mix.rolesFor(ps()).map(r => ({
       role: r.id, label: r.label,
-      prompt: S.promptEdited ? Mix.rolePromptFrom(prompt, r, primaryVocals()) : Mix.composePrompt(IDX, ps(), r)
+      prompt: isAce() ? (S.promptEdited ? Mix.aceRolePrompt(prompt, r) : Mix.aceTags(IDX, S, r))
+        : S.promptEdited ? Mix.rolePromptFrom(prompt, r, primaryVocals()) : Mix.composePrompt(IDX, ps(), r)
     }));
   }
 
@@ -415,12 +532,15 @@
     if (S.seedRandom) { S.seed = randSeed(); $('seed').value = S.seed; }
     const calls = buildCalls(prompt);
     const mode = !S.stems ? 'mix' : S.split ? 'mix+split' : 'stems';
-    const unit = unitCost(), cost = calls.length * unit, length = S.length;
+    const ace = isAce(), unit = ace ? 0 : unitCost(), cost = calls.length * unit, length = S.length;
 
     if (S.dry) return dryRun(calls, mode, cost);
-    if (!apiKey) { setStatus('Add your Gemini API key or turn on Dry run to preview requests.', 'err', 'settingsStatus'); $('setPanel').hidden = false; $('setBtn').setAttribute('aria-expanded', true); $('key').focus(); return; }
+    if (ace) {
+      if (!Ace.podOrigin(aceCfg.url)) { setStatus('Add your ACE-Step pod address (https://<pod-id>-8000.proxy.runpod.net) or turn on Dry run to preview requests.', 'err', 'settingsStatus'); setStatus('Add your pod address under API keys & settings first.', 'err'); openSettings('acePodUrl'); return; }
+      if (!aceKeyVal) { setStatus('Add your pod API key under API keys & settings first.', 'err', 'settingsStatus'); setStatus('Add your pod API key first.', 'err'); openSettings('aceKey'); return; }
+    } else if (!apiKey) { setStatus('Add your Gemini API key or turn on Dry run to preview requests.', 'err', 'settingsStatus'); openSettings('key'); return; }
     const left = balLeft();
-    if (left != null && left - cost < 0 &&
+    if (!ace && left != null && left - cost < 0 &&
         !confirm(`This run costs about ${money(cost)}, but your estimated prepay balance is ${money(left)}.\n\nIf the balance has really run out, Google will refuse the request. Generate anyway?`)) {
       setStatus('Not generated. Update the balance under Settings if AI Studio shows more.'); return;
     }
@@ -431,7 +551,8 @@
       id, timestamp: now.toISOString(),
       genres: S.genres.slice(), genreNames: S.genres.map(g => IDX.byId[g].name),
       sliders: { tempo: S.tempo, energy: S.energy, mood: S.mood, key: S.key, root: S.root, mode: S.key === 'modal' ? S.mode : '', arrangement: S.arrangement },
-      prompt, promptEdited: S.promptEdited, seed: S.seed, seedSent: true, model: Lyria.modelFor(length), length, vocals: S.vocals, mode,
+      prompt, promptEdited: S.promptEdited, seed: S.seed, seedSent: true, model: ace ? (aceModelNow() || 'pod default') : Lyria.modelFor(length), length, vocals: vocalsOn(), mode,
+      engine: S.engine, ...(ace ? { durationSec: S.aceSeconds } : {}),
       files: [], refusals: [], modelText: '', estCostUsd: +cost.toFixed(2), spentUsd: 0, rating: 0, starred: false, notes: ''
     };
     currentRunId = id;
@@ -440,13 +561,16 @@
     try {
       for (let i = 0; i < calls.length; i++) {
         const c = calls[i];
-        setStatus(`Generating ${c.label.toLowerCase()} (${i + 1} of ${calls.length}) · est. $${unit.toFixed(2)} for this ${length === 'full' ? 'song' : 'clip'}${length === 'full' ? ' (full songs can take a minute or more)' : ''}…`, 'busy');
+        setStatus(ace ? `Generating ${c.label.toLowerCase()} (${i + 1} of ${calls.length}) on your ACE-Step pod…`
+          : `Generating ${c.label.toLowerCase()} (${i + 1} of ${calls.length}) · est. $${unit.toFixed(2)} for this ${length === 'full' ? 'song' : 'clip'}${length === 'full' ? ' (full songs can take a minute or more)' : ''}…`, 'busy');
+        const tag = ace ? `${c.label} (${i + 1} of ${calls.length}): ` : '';
         try {
-          const r = await Lyria.generate({ key: apiKey, prompt: c.prompt, seed: S.seed, length, signal: abortCtl.signal, onStatus: t => setStatus(t, 'busy') });
-          // A returned clip is billed; refusals and errors are assumed not to be.
-          run.spentUsd = Math.round((run.spentUsd + unit) * 10000) / 10000;
+          const r = ace
+            ? await Ace.generate({ base: aceCfg.url, key: aceKeyVal, body: aceBody(c.prompt), signal: abortCtl.signal, onStatus: t => setStatus(tag + t, 'busy') })
+            : await Lyria.generate({ key: apiKey, prompt: c.prompt, seed: S.seed, length, signal: abortCtl.signal, onStatus: t => setStatus(t, 'busy') });
+          // A returned Lyria clip is billed; refusals and errors are assumed not to be. ACE-Step never touches the balance.
+          if (!ace) { run.spentUsd = Math.round((run.spentUsd + unit) * 10000) / 10000; balSpend(unit); }
           run.model = r.model;
-          balSpend(unit);
           if (!r.seedSent) run.seedSent = false;
           if (r.text && !run.modelText.split('\n').includes(r.text)) run.modelText = (run.modelText ? run.modelText + '\n' : '') + r.text;
           await addFile(run, c, new Blob([r.bytes], { type: r.mime }), r.mime, out);
@@ -498,13 +622,17 @@
     const card = $('resultCard');
     card.hidden = false;
     $('resultTitle').textContent = 'Dry run: nothing was sent';
-    $('resultMeta').textContent = `${calls.length} request${calls.length > 1 ? 's' : ''} · about $${cost.toFixed(2)} if live`;
+    const ace = isAce();
+    $('resultMeta').textContent = `${calls.length} request${calls.length > 1 ? 's' : ''} · ` + (ace ? 'no per-clip charge' : `about $${cost.toFixed(2)} if live`);
     const url = Lyria.LYRIA.API + 'models/' + Lyria.modelFor(S.length) + ':generateContent';
+    const pod = (Ace.podOrigin(aceCfg.url) || '<your pod address>') + '/release_task';
     $('result').innerHTML = calls.map(c => `
       <div><b>${esc(c.label)}</b>
-      <pre class="reqbox">POST ${esc(url)}\nx-goog-api-key: ••••\n\n${esc(JSON.stringify(Lyria.requestBody(c.prompt, S.seed, Lyria.LYRIA.SEND_SEED), null, 2))}</pre></div>`).join('')
+      <pre class="reqbox">${ace ? `POST ${esc(pod)}\nAuthorization: Bearer ••••\n\n${esc(JSON.stringify(aceBody(c.prompt), null, 2))}`
+        : `POST ${esc(url)}\nx-goog-api-key: ••••\n\n${esc(JSON.stringify(Lyria.requestBody(c.prompt, S.seed, Lyria.LYRIA.SEND_SEED), null, 2))}`}</pre></div>`).join('')
+      + (ace ? '<p class="hint">Then the pod is asked for the result every few seconds and the audio is downloaded from it.</p>' : '')
       + (mode === 'mix+split' ? '<p class="hint">Then the mix would be split into drums, bass and other by gp-master in this browser.</p>' : '');
-    setStatus('Dry run: request shown below. Turn off Dry run to call Lyria.');
+    setStatus('Dry run: request shown below. Turn off Dry run to call ' + (ace ? 'your ACE-Step pod.' : 'Lyria.'));
     console.info('[Randomash dry run]', calls);
   }
 
@@ -512,7 +640,7 @@
     const card = $('resultCard');
     card.hidden = false;
     $('resultTitle').textContent = run.genreNames.join(' + ') || 'Result';
-    $('resultMeta').textContent = `seed ${run.seed} · ${run.model}`;
+    $('resultMeta').textContent = `seed ${run.seed} · ${run.model}` + (run.engine === 'ace' ? ` · ACE-Step ${clock(run.durationSec)}` : '');
     $('result').innerHTML = `<div class="meta"></div><div class="clips"></div>`;
     return { card, clips: $('result').querySelector('.clips'), meta: $('result').querySelector('.meta') };
   }
@@ -777,7 +905,8 @@
      Sound section. Built in this browser and downloaded; nothing is sent or stored. */
   function downloadSpec() {
     if (!S.genres.length) return;
-    const text = Mix.soundSpec(IDX, ps(), $('prompt').value.trim());
+    // The Suno spec always uses the Lyria-style sentence, never the ACE-Step tags.
+    const text = Mix.soundSpec(IDX, ps(), isAce() ? Mix.composePrompt(IDX, ps()) : $('prompt').value.trim());
     downloadBlob(new Blob([text], { type: 'text/markdown' }), runSlug() + '-loop.songspec.md');
     setStatus('Song spec downloaded: an instrumental loop for Suno. Hand it to Spec to Suno or Claude.');
   }
@@ -791,7 +920,7 @@
     simCtl = new AbortController();
     const signal = simCtl.signal;
     $('simGo').disabled = true; $('simCancel').hidden = false; $('simList').innerHTML = ''; $('simSeeds').innerHTML = ''; $('simCredit').hidden = true;
-    const mix = { genres: S.genres.map(id => IDX.byId[id].name), mood: S.mood, tempo: S.tempo, keyText: Mix.keyLabel(S.key, S.root, S.mode), vocals: S.vocals };
+    const mix = { genres: S.genres.map(id => IDX.byId[id].name), mood: S.mood, tempo: S.tempo, keyText: Mix.keyLabel(S.key, S.root, S.mode), vocals: vocalsOn() };
     const notes = [];
     try {
       // 1. ListenBrainz: songs tagged with every chosen genre (no key needed).
@@ -881,7 +1010,7 @@
           <button type="button" class="star${r.starred ? ' on' : ''}" data-act="star" aria-pressed="${!!r.starred}" aria-label="Star">${r.starred ? '★' : '☆'}</button>
           <button type="button" class="main" data-act="restore" title="Restore these genres and settings">
             <span class="gn">${esc((r.genreNames || r.genres || []).join(' + '))}</span>
-            <span class="meta">${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${esc(sl.mood || '')} · ${sl.tempo || '?'} BPM${(() => { const k = Mix.keyLabel(sl.key, sl.root, sl.mode); return k ? ' · ' + esc(k) : ''; })()} · ${r.length === 'full' ? 'song' : 'clip'}${r.vocals ? ' · vocals' : ''} ·${esc(r.mode || 'mix')} · seed ${r.seed}${r.seedSent === false ? ' (not sent)' : ''}</span>
+            <span class="meta">${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${esc(sl.mood || '')} · ${sl.tempo || '?'} BPM${(() => { const k = Mix.keyLabel(sl.key, sl.root, sl.mode); return k ? ' · ' + esc(k) : ''; })()} · ${r.engine === 'ace' ? 'ACE-Step · ' + clock(r.durationSec || 0) : (r.length === 'full' ? 'song' : 'clip') + (r.vocals ? ' · vocals' : '')} ·${esc(r.mode || 'mix')} · seed ${r.seed}${r.seedSent === false ? ' (not sent)' : ''}</span>
           </button>
         </div>
         <div class="row" style="margin-top:4px">
@@ -940,9 +1069,13 @@
     if (sl.arrangement in Mix.ARRANGEMENTS) S.arrangement = sl.arrangement;
     S.seed = r.seed | 0; S.seedRandom = false;
     S.stems = r.mode === 'stems' || r.mode === 'mix+split'; S.split = r.mode === 'mix+split';
-    S.length = Lyria.LYRIA.LENGTHS[r.length] ? r.length : 'clip';   // runs from before the option were clips
-    S.vocals = r.vocals === true;                                    // older runs were all instrumental
-    S.promptEdited = !!r.promptEdited && r.prompt !== Mix.composePrompt(IDX, ps());
+    S.engine = r.engine === 'ace' ? 'ace' : 'lyria';                 // runs from before ACE-Step were Lyria
+    if (S.engine === 'ace') { if (Number.isFinite(r.durationSec)) S.aceSeconds = aceSecs(r.durationSec); }
+    else {
+      S.length = Lyria.LYRIA.LENGTHS[r.length] ? r.length : 'clip';   // runs from before the option were clips
+      S.vocals = r.vocals === true;                                    // older runs were all instrumental
+    }
+    S.promptEdited = !!r.promptEdited && r.prompt !== composed();
     if (S.promptEdited) S.prompt = r.prompt;
     tempoTouched = true; currentRunId = r.id;
     applyStateToControls(); renderAll(); renderHistory();
@@ -954,8 +1087,8 @@
   /* Every <button class="info" data-info="key"> shows INFO[key] in one shared popup (#tip):
      on hover and keyboard focus, or on tap for touch screens. Esc, scrolling or moving away hides it. */
   const INFO = {
-    dry: ['Dry run', 'Shows the exact request that would be sent to Google, and what it would cost, without calling the API. Nothing is charged. Turn it off when you’re ready to generate for real.'],
-    apikey: ['Gemini API key', 'Your key from Google AI Studio. It stays in this browser and is sent only to Google in a request header. Restrict it to the Generative Language API and this site in Google Cloud.'],
+    dry: ['Dry run', 'Shows the exact request that would be sent, to Google for Lyria or to your pod for ACE-Step, and what it would cost, without sending anything. Nothing is charged. Turn it off when you’re ready to generate for real.'],
+    apikey: ['Gemini API key', 'For Lyria and Songs like this mix. Your key from Google AI Studio. It stays in this browser and is sent only to Google in a request header. Restrict it to the Generative Language API and this site in Google Cloud.'],
     remember: ['Remember the key', 'Keeps the key in this browser’s storage so you don’t have to paste it each visit. Leave it off on shared computers; Forget removes it.'],
     balance: ['Prepay balance', 'Google has no way to read your balance automatically. Type the figure AI Studio shows; the app subtracts about $0.04 per clip or $0.08 per song and shows what’s left next to Current mix. Only this browser sees it.'],
     balanceBadge: ['Balance remaining', 'Your estimated Gemini prepay balance: the figure you entered minus about $0.04 per clip or $0.08 per song since then. Amber means under about 10 generations left, red means it’s used up. Click it to update the figure from AI Studio.'],
@@ -972,14 +1105,23 @@
     arrangement: ['Arrangement', 'The track’s shape: a gradual build-up, building to a drop, stripped-down, or loop-friendly with a steady groove. None leaves it to the model.'],
     seed: ['Seed', 'The model’s dice roll. The style comes from the prompt; the seed picks which take you get. Same prompt + same seed gives the same track again, so lock it to hear the effect of changing one setting.'],
     seedRandom: ['New random seed', 'On: every Generate rolls a new seed, so you get a different track from the same recipe. Off: the seed is locked. Restoring a run from history locks its seed.'],
-    prompt: ['Lyria prompt', 'The text sent to Lyria, rebuilt live from your choices. You can edit it directly; live updates then pause until you press Reset. English only, and don’t name real artists.'],
-    length: ['Length', 'Clip: always 30 seconds, about $0.04. Full song: about 2–3 minutes, about $0.08. You pay per generation, not per second, so trimming afterwards doesn’t lower the cost.'],
-    vocals: ['Vocals', 'Off: the prompt says “instrumental”. On: the primary genre picks the vocal style, e.g. “with deep guttural growled vocals” for death metal or “with rhythmic rapped vocals” for boom bap; hover a genre to see its style. Lyria writes its own lyrics, in English. Any lyrics it returns appear as the Model note. Don’t ask for a real singer’s voice. With Stems, vocals become a fifth part.'],
-    stems: ['Stems', 'Makes separate generations for drums, bass, chords and pads, and melody, plus vocals when Vocals is on, all with the same tempo, key and seed. Four or five times the cost, and as separate takes they may not line up perfectly.'],
-    split: ['gp-master splitter', 'Generates one mix, then separates drums, bass and “other” in your browser with gp-master, plus vocals when Vocals is on. Costs one generation and the parts line up exactly. Downloads about 60 MB of models the first time (about 125 MB with vocals).'],
+    prompt: ['Prompt', 'The text sent to the engine, rebuilt live from your choices. For Lyria it is a sentence; for ACE-Step it is a list of comma-separated style tags (tempo and key go in their own fields, not in the tags). You can edit it directly; live updates then pause until you press Reset. English only, and don’t name real artists. Switching engine rebuilds it.'],
+    length: ['Length (Lyria)', 'Clip: always 30 seconds, about $0.04. Full song: about 2–3 minutes, about $0.08. You pay per generation, not per second, so trimming afterwards doesn’t lower the cost. ACE-Step has a Duration slider instead.'],
+    engine: ['Engine', 'Lyria 3 is Google’s model, called with your Gemini key and billed per clip. ACE-Step runs on your own RunPod pod with your pod key: no per-clip charge (RunPod bills the pod by the hour), any length from 10 seconds to 10 minutes, always instrumental. Both use the same genres, tempo, mood, key and seed. Set up each under API keys & settings.'],
+    aceDuration: ['Duration (ACE-Step)', 'How long the track is, from 10 seconds to 10 minutes in 5-second steps. Longer tracks take longer on the pod. There is no per-clip charge; RunPod bills the pod by the hour while it runs.'],
+    acePod: ['Pod address', 'Where your ACE-Step API runs, like https://<pod-id>-8000.proxy.runpod.net (port 8000 on your RunPod pod), or http://localhost:8000 for a pod on this computer. Only RunPod and localhost addresses are accepted, so the pod key can never be sent anywhere else.'],
+    aceKey: ['Pod API key', 'The key your pod’s API asks for. On the pod it is in /workspace/.ace_env. It stays in this browser and is sent only to the pod address above, as an Authorization header. The pod allows this site only after the CORS step below, unless you run Randomash on localhost.'],
+    aceRemember: ['Remember the pod key', 'Keeps the pod key in this browser’s storage so you don’t have to paste it each visit. Leave it off on shared computers; Forget removes it.'],
+    aceCheck: ['Check pod', 'Asks the pod whether it is up and which models it has loaded, and fills the Model menu with them. It runs no generation. A stopped pod, a wrong key or a blocked site each give a different message.'],
+    aceModel: ['Model', 'Which ACE-Step model makes the music. Pod default uses whatever the pod loaded first. Check pod lists the loaded ones. Turbo models are fast (8 steps); SFT models sound better but need about 50.'],
+    aceSteps: ['Steps', 'How many refinement steps the pod runs. Leave it blank for the usual value: 8 for turbo models, 50 for others. More steps take longer.'],
+    aceCors: ['Allow this website on the pod', 'Browsers only let a website talk to the pod if the pod allows it. ACE-Step allows localhost out of the box, so Randomash on localhost just works. For the online version, run the command shown on the pod to add this site, then restart the ACE-Step API server. Redo it if the pod’s code is replaced.'],
+    vocals: ['Vocals (Lyria)', 'Lyria only; ACE-Step makes instrumentals. Off: the prompt says “instrumental”. On: the primary genre picks the vocal style, e.g. “with deep guttural growled vocals” for death metal or “with rhythmic rapped vocals” for boom bap; hover a genre to see its style. Lyria writes its own lyrics, in English. Any lyrics it returns appear as the Model note. Don’t ask for a real singer’s voice. With Stems, vocals become a fifth part.'],
+    stems: ['Stems', 'Makes separate generations for drums, bass, chords and pads, and melody (plus vocals with Lyria when Vocals is on), all with the same tempo, key and seed. Four or five times the cost with Lyria, four pod runs with ACE-Step, and as separate takes they may not line up perfectly.'],
+    split: ['gp-master splitter', 'Generates one mix (with Lyria or ACE-Step), then separates drums, bass and “other” in your browser with gp-master, plus vocals when Vocals is on (Lyria). Costs one generation and the parts line up exactly. Downloads about 60 MB of models the first time (about 125 MB with vocals).'],
     songspec: ['Song spec (loop)', 'Downloads <genres>-loop.songspec.md, a GP Song Tools song spec for a Suno loop (request: sound, loop: true, instrumental: true) with this tempo and, for a major or minor key, the key. Its Sound section is the prompt above with the vocals and the Lyria length wording taken out, up to 500 characters; Notes lists the genres and settings. Open it in Spec to Suno, or give it to Claude. Free: made in your browser, nothing is sent.'],
     similar: ['Songs like this mix', 'Finds released songs that sound like your blend, from two sources. ListenBrainz lists songs tagged with all your genres by the MusicBrainz community (no key needed; the tag may be on the song, its album or its artist). Gemini (with your key, one small text request, not Lyria) names a few real songs that already mix these genres, and MusicAtlas finds songs that sound near each of them. Songs found by both sources, or near more than one seed, come first. Similarity is loose, so treat them as nearby, not exact. Preview loads Spotify’s player (a 30-second clip, or the whole song if you’re signed in to Spotify in this browser), or YouTube’s when there’s no Spotify link; nothing loads until you click. Seed songs MusicAtlas hasn’t analysed yet may need a minute; try again. Blueprint opens GP Blueprint with that song (and its YouTube link) filled in, so you can build a Suno and Mozart AI kit from a real recording of your blend; nothing runs until you press Generate there.'],
-    generate: ['Generate and cost', 'Sends the prompt to Lyria. The estimate shows the cost before you click, and what your balance would be afterwards. Requests run one at a time; Cancel stops the rest.'],
+    generate: ['Generate and cost', 'Sends the prompt to the chosen engine. With Lyria the estimate shows the cost before you click, and what your balance would be afterwards. With ACE-Step there is no per-clip charge and your Lyria balance is left alone; RunPod bills the pod by the hour. Requests run one at a time; Cancel stops the rest.'],
     history: ['History', 'Every run you generate, newest first. Click one to restore its genres, settings, key and seed. ☆ stars a run, the 1–5 stars rate it, and the notes box is for your comments.'],
     starOnly: ['★ only', 'Show only runs you’ve starred.'],
     exportImport: ['Export and import', 'Export saves your history (settings, prompts, ratings, notes) as history.json. Import merges one back in. Audio isn’t included; it stays in the browser that made it.'],
@@ -1003,6 +1145,11 @@
     const lines = [];
     if (pos === 0) lines.push('In your mix now as the primary genre.');
     else if (pos > 0) lines.push('In your mix now as a secondary genre.');
+    if (isAce()) {
+      lines.push(`As primary: first tag “${g.name}”, tempo ${Mix.defaultTempo(g)} BPM sent as the BPM field, instruments ${g.instruments[0]} and ${g.instruments[1]} (plus ${g.instruments[2]} when it’s the only genre).`);
+      lines.push(`As secondary: tag “${g.name}” plus its first instrument, ${g.instruments[0]}.`);
+      return [`${g.name} · ${g.bpm[0]}–${g.bpm[1]} BPM · ${g.familyName}`, lines];
+    }
     lines.push(`As primary: “${mood} ${g.name} track…”, tempo set to ${Mix.defaultTempo(g)} BPM, featuring ${g.instruments[0]} and ${g.instruments[1]} (plus ${g.instruments[2]} when it’s the only genre).`);
     lines.push(`As secondary: “…blended with ${g.name} elements…”, adding ${g.instruments[0]}.`);
     lines.push(`Vocals${S.vocals ? '' : ' (when ticked)'}, as primary: “…${Mix.vocalStyle(g)}…”; as secondary it doesn’t change the voice.`);

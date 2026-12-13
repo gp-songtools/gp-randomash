@@ -6,6 +6,7 @@
   - `mix.js`: genre index, pair clash, Surprise me, prompt template; UMD, also runs in Node
   - `lyria.js`: API client; the `LYRIA` object at the top is the one place for model IDs (`LENGTHS`: clip and full song, with 404 fallbacks), prices, endpoint and retries
   - `similar.js`: Songs like this mix. Gemini (newest Flash text model, key in the header) names seed songs that already blend the genres; `find_similar_tracks` on MusicAtlas through the GP Blueprint CORS proxy (`SIM.MCP_URL`, accepts gp-songtools.github.io), plain-fetch MCP client, one call at a time, one retry; `merge` ranks songs found from more seeds first. Also ListenBrainz `lb-radio/tags` (AND of the genre tags, `TAG_ALIASES` for names with no MusicBrainz tag, 3 popularity bands per search, `metadata/recording` for names; no key, CORS open, 30 requests per 10 s): song and artist tags rank first, album tags only when an artist has 2+ hits (compilations), medleys dropped, max 2 per artist id; `combine` puts both-source and multi-seed songs first. UMD, pure parts run in Node
+  - `ace.js`: ACE-Step pod client (UMD, also runs in Node); the `ACE` object at the top holds duration limits, LM model, polling and retry settings, `podOrigin` is the only address check
   - `store.js`: IndexedDB `randomash` (stores `runs`, `audio`, `meta`), optional output folder, history.json import/export
   - `split.html`: bridge that runs gp-master's stem splitter via `<base href="../gp-master/">`
   - `genres.json`: 138 genres in 14 families (bpm, energy, acoustic, clash, instruments, optional label and vocals; families have `near` and a default `vocals`)
@@ -13,7 +14,7 @@
   - `CHANGELOG.md` (user-facing changes by date) and `changelog.html` (renders it in the browser; edit only the `.md`)
 - **Commands**
   - Serve (needs gp-master beside it for the splitter): from a folder holding both repos, `python3 -m http.server 8000`, then open `http://localhost:8000/gp-randomash/`
-  - Syntax check: `for f in app.js mix.js lyria.js store.js similar.js tools/dry-run.js; do node --check $f; done`
+  - Syntax check: `for f in app.js mix.js lyria.js ace.js store.js similar.js tools/dry-run.js; do node --check $f; done`
   - Validate genres: `node -e "JSON.parse(require('fs').readFileSync('genres.json'))"`
   - Prompt review: `node tools/dry-run.js 5`
   - Browser tests: Playwright with `page.route('https://generativelanguage.googleapis.com/**')` mocks; never make real Lyria calls in tests
@@ -22,7 +23,10 @@
   - API key lives only in the browser (memory, or `randomash.key.v1` when Remember is ticked); send it only in the `x-goog-api-key` header, never in a URL, log, error text or commit
   - Prompts: US English, never name real artists or imitate voices
   - Vocals are off by default ("instrumental"); with Vocals on the prompt uses the primary genre's style (genre `vocals` in genres.json, else the family's `vocals`, else "with vocals"). Every style starts with "with", contains "vocal" and has no commas: `VOICE_RE` in mix.js relies on it to find and swap the clause, stems add a vocals-only part and gp-master also splits vocals; instrument stems always stay instrumental
-  - localStorage keys: `randomash.ui.v1`, `randomash.key.v1`, `randomash.balance.v1`; don't change a key's format without migrating it
+  - localStorage keys: `randomash.ui.v1`, `randomash.key.v1`, `randomash.balance.v1`, `randomash.acekey.v1` (pod key, only when Remember is ticked), `randomash.ace.v1` ({url, model, steps}, never the key); don't change a key's format without migrating it
+  - ACE-Step pod key: sent only as an `Authorization: Bearer` header, only to an address `Ace.podOrigin` approves (RunPod proxy over https, or localhost); `ace.js` enforces this in every request, not just the UI. Never in a URL, log, error text or commit
+  - ACE-Step tests mock the pod with `page.route('https://*.proxy.runpod.net/**')`; never call a real pod in tests
+  - The Lyria balance is never charged or checked for ACE-Step runs; ACE-Step is instrumental only (Vocals hidden, `S.vocals` kept for switching back)
   - Balance is an estimate (amount entered minus the chosen length's `costUsd` per returned clip); kept apart from history so deleting runs never refunds
   - Trim runs entirely in the browser (Web Audio decode, WAV export); it must never call the API
   - Similar songs: previews only through Spotify's (`open.spotify.com/embed/track/<id>`) or YouTube's embed, created on click, one at a time; never play or link MusicAtlas `audio_path`. Seed songs name real artists, which is fine because they never go to Lyria

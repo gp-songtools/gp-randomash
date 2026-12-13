@@ -220,6 +220,31 @@
     return parts.filter(Boolean).join(', ') + '.';
   }
 
+
+  /* ACE-Step tag prompt: comma-separated tags (about 8-15). Tempo and key travel in the bpm and
+     key_scale fields, so they are not in the tags, except a mode or "modal/ambiguous" feel, which a
+     key_scale cannot carry. `role` (a STEM_ROLES entry) swaps the instrument tags. Always instrumental. */
+  const ACE_ARRANGEMENTS = { buildup: 'gradual build-up', drop: 'big drop', stripped: 'stripped-down', loop: 'loop-friendly' };
+  function aceKeyTag(s) {
+    const r = rootById(s.root), m = s.key === 'modal' && modeById(s.mode);
+    if (s.key === 'modal') return m ? m.name + ' mode' : 'modal harmony';
+    if (s.key === 'ambiguous') return 'harmonically ambiguous';
+    if (s.key === 'major' || s.key === 'minor') return r ? '' : s.key + ' key';
+    return '';
+  }
+  function aceTags(idx, s, role) {
+    const gs = (s.genres || []).map(id => idx.byId[id]).filter(Boolean);
+    if (!gs.length) return '';
+    const tags = gs.map(g => g.name).concat([s.mood || 'cinematic', energyWord(s.energy) + ' energy', aceKeyTag(s)],
+      role ? [role.text] : instrumentsFor(gs), [ACE_ARRANGEMENTS[s.arrangement] || '', 'instrumental']);
+    return tags.filter(Boolean).join(', ');
+  }
+  // An edited tag prompt for a stem: add the role's tags unless they are already there.
+  function aceRolePrompt(prompt, role) {
+    prompt = String(prompt || '').trim().replace(/[,\s]+$/, '');
+    return prompt.includes(role.text) ? prompt : (prompt ? prompt + ', ' : '') + role.text;
+  }
+
   /* Role prompt derived from an edited main prompt: replace the "featuring ..." clause if present.
      `style` is the primary genre's vocal style, used by the vocal stem if the prompt has none. */
   function rolePromptFrom(prompt, role, style) {
@@ -292,7 +317,7 @@
   }
 
   const api = { MOODS, KEY_FEELS, KEY_ROOTS, MODES, keyClause, keyLabel, ARRANGEMENTS, STEM_ROLES, VOCAL_ROLE, VOICE, rolesFor, vocalStyle, setVoice, voiceIn, energyWord, index, bpmGap, pairClash, mixClash,
-    clashWeight, setK: k => { K = k; }, rng, surprise, defaultTempo, instrumentsFor, composePrompt, rolePromptFrom, soundText, soundSpec, slug };
+    clashWeight, setK: k => { K = k; }, rng, surprise, defaultTempo, instrumentsFor, composePrompt, aceTags, aceRolePrompt, specKey, rolePromptFrom, soundText, soundSpec, slug };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Mix = api;
 })(typeof self !== 'undefined' ? self : this);

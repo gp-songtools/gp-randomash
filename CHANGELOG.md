@@ -11,7 +11,6 @@ All notable changes to Randomash, newest first. The app has no version numbers, 
 - ACE-Step uses style tags instead of a sentence, always makes instrumentals, and still supports stems and the gp-master splitter. Your Lyria prepay balance is never touched by ACE-Step runs.
 - A copy-ready command in settings that lets the GitHub Pages site talk to your pod (it always works on localhost).
 - History shows ACE-Step runs with their duration, and restoring one brings the engine and duration back.
-- **Load LoRA button.** When your pod reports the LoRA isn't loaded, a button under the switch loads it for you with the pod key you already entered. No terminal needed. If it fails, you see the pod's reason and what to do about it.
 - **LoRA switch for ACE-Step** (Alt rock). Turn the style add-on on your pod on or off, with a strength slider. Before each song Randomash sets the pod to match the switch, and it doesn't send the song if that fails. While it's on, the LoRA's trigger word goes at the start of the prompt that is sent (your text stays as you typed it). The switch starts from the pod's real setting, and is greyed out when the pod has no LoRA loaded or can't be reached.
 
 ### Changed

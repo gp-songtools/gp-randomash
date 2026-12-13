@@ -21,7 +21,7 @@
   };
   /* What the pod says about the LoRA, read from /v1/lora/status (never saved):
      nocreds | checking | ready | notloaded | unreachable. Only 'ready' enables the switch. */
-  let loraSrv = { state: 'nocreds', msg: '' }, loraSeq = 0, loraLoading = false;
+  let loraSrv = { state: 'nocreds', msg: '' }, loraSeq = 0;
   let tempoTouched = false, busy = false, abortCtl = null, currentRunId = null, apiKey = '';
   // ACE-Step pod: address, model and steps are saved in randomash.ace.v1; the key only when Remember is ticked.
   let aceKeyVal = '', aceCfg = { url: '', model: '', steps: 0 }, aceDefaultModel = '';
@@ -180,9 +180,6 @@
       error: 'The pod couldn’t report its LoRA, so the switch is off for now: ' + (loraSrv.msg || '') + ' Press Check pod to try again.'
     }[loraSrv.state] || '';
     $('loraScaleRow').hidden = !on;
-    // Load LoRA: only when the pod answered and reports the LoRA isn't loaded (keep it up while a load runs).
-    $('loraLoadRow').hidden = !ace || (loraSrv.state !== 'notloaded' && !loraLoading);
-    $('loraLoad').disabled = loraLoading || busy;
     $('loraScaleV').textContent = S.loraScale.toFixed(2);
     // Note under the prompt box about the trigger word, which only goes into the prompt that is sent.
     const typed = $('prompt').value, has = Ace.withTrigger(typed, L.trigger, false) !== typed.trim();
@@ -491,24 +488,6 @@
     $('aceDur').oninput = e => { S.aceSeconds = aceSecs(+e.target.value); renderControls(); saveUI(); };
     // The switch only changes what is sent on the next Generate; nothing goes to the pod until then.
     $('loraOn').onchange = e => { S.loraOn = e.target.checked; renderLora(); saveUI(); };
-    // Load the LoRA onto the pod (what the pod's start script normally does), then read the real state again.
-    $('loraLoad').onclick = async () => {
-      if (loraLoading || busy || !aceReady()) return;
-      const L = LORA(), out = $('loraLoadOut');
-      loraLoading = true; renderLora();
-      out.style.color = ''; out.textContent = `Loading ${L.name} from ${L.path} on the pod… this can take up to a minute.`;
-      try {
-        await Ace.loraLoad(aceCfg.url, aceKeyVal, L);
-        out.textContent = `${L.name} loaded.`;
-      } catch (e) {
-        const hint = Ace.loraLoadHint(e.message, L);
-        out.style.color = 'var(--warn)';
-        out.textContent = 'Couldn’t load the LoRA: ' + (e.message || String(e)) + (hint ? ' ' + hint : '');
-      } finally {
-        loraLoading = false;
-        await refreshLora();
-      }
-    };
     $('loraScale').oninput = e => { S.loraScale = Math.max(0, Math.min(1, +e.target.value || 0)); renderLora(); saveUI(); };
     $('lengthSeg').onchange = e => {
       const from = LEN().promptLength;
@@ -1285,7 +1264,6 @@
     aceCheck: ['Check pod', 'Asks the pod whether it is up and which models it has loaded, and fills the Model menu with them. It runs no generation. A stopped pod, a wrong key or a blocked site each give a different message.'],
     aceModel: ['Model', 'Which ACE-Step model makes the music. Pod default uses whatever the pod loaded first. The menu offers the same models as Spec to AI Music; after Check pod, the ones the pod has loaded come first and the rest say “not loaded on the pod”, which may fail or need the pod to load them first. Turbo models are fast (8 steps); SFT models sound better but need about 50.'],
     lora: ['LoRA', 'A style add-on loaded on your pod (Alt rock). It is one setting for the whole pod, not per song: on each Generate, Randomash sets it to match this switch right before sending each song, and if that fails the song isn’t sent. On, the LoRA’s trigger word is added to the start of the prompt that is sent (your text box isn’t changed); off, it is left out. The switch starts from the pod’s real state when the page opens, and is greyed out when the pod has no LoRA loaded or can’t be reached.'],
-    loraLoad: ['Load LoRA', 'Loads the LoRA onto your pod, the same request the pod’s start script normally sends, using the pod key you already entered. Shown when the pod reports the LoRA isn’t loaded, for example after a restart. It loads the folder set in ACE.LORAS (for Alt rock: /workspace/loras/alt-rock), which must hold adapter_config.json and adapter_model.safetensors. The pod must have loaded its model first. Takes up to a minute; the switch updates when it’s done.'],
     loraScale: ['LoRA strength','How strongly the LoRA shapes the sound, from 0 (no effect) to 1 (full). Sent to the pod right before the switch on each Generate. Shown only while the LoRA is on.'],
     aceSteps: ['Steps','How many refinement steps the pod runs. Leave it blank for the usual value: 8 for turbo models, 50 for others. More steps take longer.'],
     aceCors: ['Allow this website on the pod', 'Browsers only let a website talk to the pod if the pod allows it. ACE-Step allows localhost out of the box, so Randomash on localhost just works. For the online version, run the command shown on the pod to add this site, then restart the ACE-Step API server. Redo it if the pod’s code is replaced.'],

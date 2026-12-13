@@ -137,7 +137,8 @@
   const sendPrompt = (p, on) => Ace.withTrigger(p, LORA().trigger, !!on);
   // A pod that answered with an error (HTTP 4xx/5xx, a failed wrapped reply) is "error", not "unreachable";
   // only network, CORS and stopped-pod (HTML) failures are "unreachable". A refused key says so in its message.
-  const loraFailState = e => (e && (e.code === 'tool_error' || e.code === 'key')) ? 'error' : 'unreachable';
+  const modelNotLoaded = e => !!e && e.status === 500 && /not initiali[sz]ed/i.test(e.detail || e.message || '');
+  const loraFailState = e => modelNotLoaded(e) ? 'notinit' : (e && (e.code === 'tool_error' || e.code === 'key')) ? 'error' : 'unreachable';
   async function refreshLora() {
     const seq = ++loraSeq;
     if (!aceReady()) { loraSrv = { state: 'nocreds', msg: '' }; renderLora(); return; }
@@ -173,9 +174,10 @@
       ready: on ? 'On: the pod uses this style add-on for your songs.' : 'Off. Tick to use this style add-on.',
       notloaded: 'LoRA not loaded on server.' + (loraSrv.msg ? ' ' + loraSrv.msg : ''),
       unreachable: 'The server isn’t reachable, so the LoRA can’t be switched. ' + (loraSrv.msg || ''),
-      // The pod answered, but with an error (e.g. HTTP 500 "Model not initialized" while it is still starting up).
-      error: 'The pod couldn’t report its LoRA, so the switch is off for now: ' + (loraSrv.msg || '')
-        + (/not initiali[sz]ed/i.test(loraSrv.msg) ? ' The pod is probably still loading its model; press Check pod again in a minute.' : ' Press Check pod to try again.')
+      // ACE-Step loads its model on the first song unless the pod sets ACESTEP_NO_INIT=false.
+      notinit: 'The pod hasn’t loaded its model yet (ACE-Step loads it on the first song), so the LoRA can’t be switched. Generate once with the switch off; it becomes available afterwards. To load the model at start-up instead, set ACESTEP_NO_INIT=false on the pod.',
+      // The pod answered, but with an error.
+      error: 'The pod couldn’t report its LoRA, so the switch is off for now: ' + (loraSrv.msg || '') + ' Press Check pod to try again.'
     }[loraSrv.state] || '';
     $('loraScaleRow').hidden = !on;
     $('loraScaleV').textContent = S.loraScale.toFixed(2);
@@ -193,7 +195,16 @@
     const L = LORA();
     let st;
     try { st = await Ace.loraStatus(aceCfg.url, aceKeyVal); }
-    catch (e) { loraSrv = { state: loraFailState(e), msg: e.message || '' }; renderLora(); throw new Error('Couldn’t read the LoRA state from the pod, so nothing was sent. ' + (e.message || '')); }
+    catch (e) {
+      /* ACE-Step loads its model lazily (unless ACESTEP_NO_INIT=false): until the first song, every LoRA route
+         answers 500 "Model not initialized". A model that isn't loaded can't have a LoRA active, so with the
+         switch off the song is sent with no LoRA requests (and loads the model); with it on, nothing is sent. */
+      if (modelNotLoaded(e)) {
+        loraSrv = { state: 'notinit', msg: '' }; renderLora();
+        if (S.loraOn) throw new Error('The pod hasn’t loaded its model yet, so the LoRA can’t be on and nothing was sent. Turn the switch off and generate once to load the model, then the LoRA switch becomes available.');
+        return { apply: null, on: false };
+      }
+      loraSrv = { state: loraFailState(e), msg: e.message || '' }; renderLora(); throw new Error('Couldn’t read the LoRA state from the pod, so nothing was sent. ' + (e.message || '')); }
     const loaded = st.loaded && (!st.adapters.length || st.adapters.includes(L.adapter));
     if (!loaded) {
       loraSrv = { state: 'notloaded', msg: st.loaded ? 'The pod has ' + st.adapters.join(', ') + ', not ' + L.adapter + '.' : '' }; renderLora();
@@ -719,6 +730,7 @@
       if (run.files.length) { await Store.putRun(run); }
     } finally {
       setBusy(false); abortCtl = null; renderCost(); saveUI(); renderHistory();
+      if (ace) refreshLora();   // the first song may have loaded the pod's model, so the LoRA switch can become usable
     }
   }
 
@@ -742,11 +754,11 @@
     const url = Lyria.LYRIA.API + 'models/' + Lyria.modelFor(S.length) + ':generateContent';
     const base = Ace.podOrigin(aceCfg.url) || '<your pod address>', pod = base + '/release_task', L = LORA();
     // LoRA as it would be sent: off when the pod has reported it isn't loaded (nothing to switch then).
-    const loraSent = ace && loraSrv.state !== 'notloaded', loraOn = loraSent && S.loraOn;
+    const loraSent = ace && loraSrv.state !== 'notloaded' && loraSrv.state !== 'notinit', loraOn = loraSent && S.loraOn;
     const req = (path, body) => `POST ${esc(base + path)}\nAuthorization: Bearer ••••\n\n${esc(JSON.stringify(body, null, 2))}`;
     const loraSteps = !loraSent ? '' : (loraOn ? req('/v1/lora/scale', { scale: S.loraScale, adapter_name: L.adapter }) + '\n\n' : '') + req('/v1/lora/toggle', { use_lora: loraOn }) + '\n\n';
     $('result').innerHTML = (ace ? `<p class="hint">First <code>GET ${esc(base)}/v1/lora/status</code> reads the pod’s LoRA state. ${loraSent
-        ? 'Then, right before each song below, the LoRA is set to match the switch:' : 'The pod reported the LoRA isn’t loaded, so no LoRA requests are sent and the trigger word is left out.'}</p>` : '')
+        ? 'Then, right before each song below, the LoRA is set to match the switch:' : (loraSrv.state === 'notinit' ? 'The pod hasn’t loaded its model yet, so no LoRA requests are sent and the trigger word is left out (this song loads the model).' : 'The pod reported the LoRA isn’t loaded, so no LoRA requests are sent and the trigger word is left out.')}</p>` : '')
       + calls.map(c => `
       <div><b>${esc(c.label)}</b>
       <pre class="reqbox">${ace ? loraSteps + `POST ${esc(pod)}\nAuthorization: Bearer ••••\n\n${esc(JSON.stringify(aceBody(sendPrompt(c.prompt, loraOn)), null, 2))}`

@@ -20,7 +20,8 @@ All notable changes to Randomash, newest first. The app has no version numbers, 
 
 ### Fixed
 
-- **LoRA status errors are clearer.** When your pod answers with an error (for example HTTP 500 "Model not initialized" while it is still loading its model), the LoRA switch now shows the pod's own reason and what to do, instead of saying the server isn't reachable.
+- **LoRA status errors are clearer.** When your pod answers with an error, the LoRA switch now shows the pod's own reason and what to do, instead of saying the server isn't reachable.
+- **Songs work again before the pod has loaded its model.** ACE-Step loads its model on the first song, and until then every LoRA request fails, so Randomash refused to send anything. Now, with the LoRA switch off, the song is sent without LoRA requests (which loads the model), and the switch is checked again after every run.
 - **Check pod now lists your pod's models.** It said the pod did not list them because ACE-Step answers its usual model address in a different format. The Model menu now shows the pod's loaded models first, then the ones Spec to AI Music offers (marked "not loaded on the pod" when the pod hasn't loaded them).
 
 

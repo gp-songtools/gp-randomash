@@ -179,7 +179,9 @@
   /* GET /v1/lora/status -> { loaded, on, scale, adapters, scales }. `loaded` false means the pod was started
      without the LoRA. */
   async function loraStatus(base, key, signal) {
-    const d = await pod(base, key, '/v1/lora/status', { timeout: 15000, signal }) || {};
+    // noRetry: a 500 here is usually "Model not initialized" (a definite answer, not a glitch), and the state is
+    // read again after every run, so backing off and retrying would only delay the song.
+    const d = await pod(base, key, '/v1/lora/status', { timeout: 15000, signal, noRetry: true }) || {};
     return { loaded: !!d.lora_loaded, on: !!d.use_lora, scale: Number.isFinite(+d.lora_scale) ? +d.lora_scale : 1,
       adapters: adapterNames(d.adapters), scales: d.scales && typeof d.scales === 'object' ? d.scales : {} };
   }

@@ -52,7 +52,7 @@
     if (qs.get('dry') === '1') S.dry = true;
     applyStateToControls(); applyLoraControls(); renderAll();
     renderBalance();
-    if (isAce()) refreshLora();                                       // read the pod's real LoRA state on open
+    if (isAce()) { refreshLora(); learnDefaultModel(); }              // read the pod's LoRA state and default model on open
     await initFolder(); await renderHistory();
   }
 
@@ -213,6 +213,27 @@
     }
     loraSrv = { state: 'ready', msg: '' }; renderLora();
     return { apply: { on: S.loraOn, scale: S.loraScale, adapter: L.adapter }, on: S.loraOn };
+  }
+
+  /* Steps left blank follow the model: 8 for turbo, 50 for others. With "Pod default" that means the pod's
+     default model, which Randomash learns from the pod (Ace.status -> /v1/model_inventory, which answers even
+     before the pod has loaded its model). Learned quietly when the page opens, on switching to ACE-Step and on a
+     new pod address or key, and once more before Generate if still unknown, so a reload never falls back to 50. */
+  let defaultModelAsk = null;
+  function learnDefaultModel() {
+    if (!aceReady()) return Promise.resolve('');
+    if (defaultModelAsk) return defaultModelAsk;
+    defaultModelAsk = Ace.status(aceCfg.url, aceKeyVal).then(r => {
+      aceDefaultModel = r.defaultModel || '';
+      setModelOptions(r.models, aceCfg.model, r.available, true);
+      return aceDefaultModel;
+    }).catch(() => '').finally(() => { defaultModelAsk = null; renderSteps(); });
+    return defaultModelAsk;
+  }
+  // The Steps box shows what "auto" will actually send.
+  function renderSteps() {
+    const m = aceModelNow() || aceDefaultModel;
+    $('aceSteps').placeholder = m ? `Auto: ${Ace.stepsFor(m)} (for ${m})` : 'Auto: 8 for turbo, 50 otherwise';
   }
 
   const aceModelNow = () => aceCfg.model || '';
@@ -483,7 +504,7 @@
       S.promptEdited = false;
       renderAll(); renderBalance();
       setStatus(reset ? 'Prompt rebuilt for ' + (isAce() ? 'ACE-Step' : 'Lyria') + ': your edits to the other engine’s prompt were dropped.' : '');
-      if (isAce()) refreshLora();
+      if (isAce()) { refreshLora(); if (!aceDefaultModel) learnDefaultModel(); }
     };
     $('aceDur').oninput = e => { S.aceSeconds = aceSecs(+e.target.value); renderControls(); saveUI(); };
     // The switch only changes what is sent on the next Generate; nothing goes to the pod until then.
@@ -543,12 +564,13 @@
     $('acePodUrl').addEventListener('change', () => podUrlChanged(true));
     $('aceKey').addEventListener('input', e => { aceKeyVal = e.target.value.trim(); if ($('aceRemember').checked) lsSet(ACEKEY, aceKeyVal || null); renderKeyMarker(); });
     // Re-read the LoRA state once a key or address has been entered (not on every keystroke).
-    $('aceKey').addEventListener('change', () => { if (isAce()) refreshLora(); });
-    $('acePodUrl').addEventListener('change', () => { if (isAce()) refreshLora(); });
+    // A new address or key may be a different pod: forget its default model and ask again.
+    $('aceKey').addEventListener('change', () => { aceDefaultModel = ''; renderSteps(); if (isAce()) { refreshLora(); learnDefaultModel(); } });
+    $('acePodUrl').addEventListener('change', () => { aceDefaultModel = ''; renderSteps(); if (isAce()) { refreshLora(); learnDefaultModel(); } });
     $('aceRemember').onchange = e => lsSet(ACEKEY, e.target.checked && aceKeyVal ? aceKeyVal : null);
     $('aceKeyShow').onclick = () => { const k = $('aceKey'); k.type = k.type === 'password' ? 'text' : 'password'; $('aceKeyShow').textContent = k.type === 'password' ? 'Show' : 'Hide'; };
     $('aceKeyForget').onclick = () => { aceKeyVal = ''; $('aceKey').value = ''; $('aceRemember').checked = false; lsSet(ACEKEY, null); renderKeyMarker(); setStatus('Pod key removed from this page and from this browser’s storage.', null, 'settingsStatus'); };
-    $('aceModel').onchange = e => { aceCfg.model = e.target.value; saveAce(); };
+    $('aceModel').onchange = e => { aceCfg.model = e.target.value; saveAce(); renderSteps(); };
     $('aceSteps').onchange = e => {
       const n = Math.round(+e.target.value);
       aceCfg.steps = e.target.value.trim() !== '' && n >= 1 && n <= 200 ? n : 0;
@@ -564,6 +586,7 @@
         const r = await Ace.status(aceCfg.url, aceKeyVal);
         aceDefaultModel = r.defaultModel;
         setModelOptions(r.models, aceCfg.model, r.available, true);
+        renderSteps();
         say('Online. ' + (r.models.length ? 'Loaded: ' + r.models.join(', ') + (r.defaultModel ? ' (default ' + r.defaultModel + ')' : '') + '.' : 'The pod reports no loaded model yet; Pod default will be used.')
           + (r.available.length ? ' Also on the pod, not loaded: ' + r.available.join(', ') + '.' : ''));
         refreshLora();
@@ -674,6 +697,8 @@
     let lora = { apply: null, on: false };
     if (ace) {
       setBusy(true);                                                  // no second Generate while this check runs
+      // Steps on auto with Pod default: make sure the pod's default model is known, so turbo gets 8, not 50.
+      if (!aceCfg.steps && !aceModelNow() && !aceDefaultModel) { setStatus('Asking the pod for its default model…', 'busy'); await learnDefaultModel(); }
       setStatus('Checking the LoRA on the pod…', 'busy');
       try { lora = await loraPlanForRun(); }
       catch (e) { setBusy(false); setStatus(e.message || String(e), 'err'); return; }
@@ -1265,7 +1290,7 @@
     aceModel: ['Model', 'Which ACE-Step model makes the music. Pod default uses whatever the pod loaded first. The menu offers the same models as Spec to AI Music; after Check pod, the ones the pod has loaded come first and the rest say “not loaded on the pod”, which may fail or need the pod to load them first. Turbo models are fast (8 steps); SFT models sound better but need about 50.'],
     lora: ['LoRA', 'A style add-on loaded on your pod (Alt rock). It is one setting for the whole pod, not per song: on each Generate, Randomash sets it to match this switch right before sending each song, and if that fails the song isn’t sent. On, the LoRA’s trigger word is added to the start of the prompt that is sent (your text box isn’t changed); off, it is left out. The switch starts from the pod’s real state when the page opens, and is greyed out when the pod has no LoRA loaded or can’t be reached.'],
     loraScale: ['LoRA strength','How strongly the LoRA shapes the sound, from 0 (no effect) to 1 (full). Sent to the pod right before the switch on each Generate. Shown only while the LoRA is on.'],
-    aceSteps: ['Steps','How many refinement steps the pod runs. Leave it blank for the usual value: 8 for turbo models, 50 for others. More steps take longer.'],
+    aceSteps: ['Steps','How many refinement steps the pod runs. Leave it blank for the usual value: 8 for turbo models, 50 for others. With Pod default, Randomash asks the pod which model that is when the page opens, so blank means 8 on an xl-turbo pod; the box shows what it will send. More steps take longer.'],
     aceCors: ['Allow this website on the pod', 'Browsers only let a website talk to the pod if the pod allows it. ACE-Step allows localhost out of the box, so Randomash on localhost just works. For the online version, run the command shown on the pod to add this site, then restart the ACE-Step API server. Redo it if the pod’s code is replaced.'],
     vocals: ['Vocals (Lyria)', 'Lyria only; ACE-Step makes instrumentals. Off: the prompt says “instrumental”. On: the primary genre picks the vocal style, e.g. “with deep guttural growled vocals” for death metal or “with rhythmic rapped vocals” for boom bap; hover a genre to see its style. Lyria writes its own lyrics, in English. Any lyrics it returns appear as the Model note. Don’t ask for a real singer’s voice. With Stems, vocals become a fifth part.'],
     stems: ['Stems', 'Makes separate generations for drums, bass, chords and pads, and melody (plus vocals with Lyria when Vocals is on), all with the same tempo, key and seed. Four or five times the cost with Lyria, four pod runs with ACE-Step, and as separate takes they may not line up perfectly.'],

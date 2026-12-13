@@ -17,7 +17,8 @@
     /* LoRAs the pod's start script loads (one config object each, so a picker can come later).
        `adapter` is the name the pod loaded it under; `trigger` is added to the start of the prompt that is
        SENT (never the text the user typed) while the LoRA is on, and taken out while it is off. */
-    LORAS: [{ id: 'alt_rock', name: 'Alt rock', adapter: 'alt_rock', trigger: 'roti-4ltrntv' }],
+    // `path` is the LoRA's folder ON THE POD, used by the Load LoRA button (POST /v1/lora/load).
+    LORAS: [{ id: 'alt_rock', name: 'Alt rock', adapter: 'alt_rock', trigger: 'roti-4ltrntv', path: '/workspace/loras/alt-rock' }],
     // The models spec_to_suno ("Spec to AI Music") offers; shown in the menu even before Check pod.
     KNOWN_MODELS: ['acestep-v15-xl-sft', 'acestep-v15-xl-turbo', 'acestep-v15-xl-base', 'acestep-v15-sft', 'acestep-v15-turbo', 'acestep-v15-base'],
     CORS_SNIPPET: 'sed -i \'s#allow_origins=\\["null", "http://localhost", "http://127.0.0.1"\\]#allow_origins=["null", "http://localhost", "http://127.0.0.1", "https://gp-songtools.github.io"]#\' acestep/api/route_setup.py'
@@ -128,7 +129,8 @@
       }
       // FastAPI errors that aren't wrapped ({ "detail": "Model not initialized" }): keep the pod's own reason.
       const detail = j && typeof j === 'object' && !Array.isArray(j) ? (typeof j.detail === 'string' ? j.detail : j.detail ? JSON.stringify(j.detail) : '') : '';
-      if (!res.ok) throw new AceError('The pod answered HTTP ' + res.status + (detail ? ': ' + String(detail).slice(0, 300) : '') + '.', { code: 'tool_error', status: res.status, detail });
+      const said = detail ? ': ' + String(detail).slice(0, 300).trim() : '';
+      if (!res.ok) throw new AceError('The pod answered HTTP ' + res.status + said + (/[.!?]$/.test(said) ? '' : '.'), { code: 'tool_error', status: res.status, detail });
       return j;
     }
   }
@@ -196,6 +198,25 @@
       if (d && typeof d.use_lora === 'boolean' && d.use_lora !== on) throw new Error('the pod reports the LoRA is still ' + (d.use_lora ? 'on' : 'off') + '.');
     } catch (e) { if (e && e.code === 'cancelled') throw e; throw fail(e); }
   }
+  /* Load a LoRA onto the pod (POST /v1/lora/load), normally the pod's start script's job. Never retried: a
+     second attempt after a lost reply would fail with "Adapter name already in use". Loading reads the weights
+     onto the GPU, so allow a few minutes. Errors keep the pod's own reason (see loraLoadHint for plain words). */
+  async function loraLoad(base, key, lora, signal) {
+    return pod(base, key, '/v1/lora/load', { method: 'POST', body: { lora_path: lora.path, adapter_name: lora.adapter },
+      timeout: 5 * 60 * 1000, signal, noRetry: true });
+  }
+  // A plain-words explanation for the load errors seen on real pods, or ''.
+  function loraLoadHint(msg, lora) {
+    const m = String(msg || '');
+    if (/Repo id must be|HFValidationError|adapter_model/i.test(m))
+      return 'The folder has adapter_config.json but no weights file named adapter_model.safetensors, so the loader tried to download it instead. On the pod, run: cd ' + lora.path + ' && cp <your .safetensors file> adapter_model.safetensors, then press Load LoRA again.';
+    if (/already in use/i.test(m)) return 'It is already loaded under that name. Press Check pod to refresh the switch.';
+    if (/path not found/i.test(m)) return 'There is no folder at ' + lora.path + ' on the pod. Put the LoRA there (adapter_config.json plus adapter_model.safetensors).';
+    if (/Invalid adapter/i.test(m)) return 'The folder ' + lora.path + ' has no adapter_config.json.';
+    if (/not initiali[sz]ed/i.test(m)) return 'The pod hasn’t loaded its model yet. Generate one song with the LoRA switch off first, then press Load LoRA.';
+    return '';
+  }
+
   /* The prompt to SEND: every occurrence of the trigger word is taken out (whole word, any case); when on, it is
      then put once at the very start. So it is never doubled, and an "on" prompt always starts with it. */
   function withTrigger(prompt, trigger, on) {
@@ -253,7 +274,7 @@
   }
 
   const api = { ACE, AceError, podOrigin, stepsFor, requestBody, pod, status, generate, modelNames, clock,
-    loraById, loraStatus, loraApply, withTrigger, adapterNames };
+    loraById, loraStatus, loraApply, loraLoad, loraLoadHint, withTrigger, adapterNames };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Ace = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -382,3 +382,5 @@ details.cors summary { cursor: pointer; font-weight: 600; }
 .lora-scale{margin:6px 0 0 26px}
 .lora-note{margin-top:4px}
 .lora-note code{font-size:.85em}
+.lora-load{margin:6px 0 0 26px;align-items:flex-start}
+.lora-load .hint{flex-basis:100%;margin:4px 0 0}

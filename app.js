@@ -135,6 +135,9 @@
   const loraUsable = () => isAce() && loraSrv.state === 'ready';
   // The prompt actually sent to the pod: trigger word in front while the LoRA is on, taken out while it is off.
   const sendPrompt = (p, on) => Ace.withTrigger(p, LORA().trigger, !!on);
+  // A pod that answered with an error (HTTP 4xx/5xx, a failed wrapped reply) is "error", not "unreachable";
+  // only network, CORS and stopped-pod (HTML) failures are "unreachable". A refused key says so in its message.
+  const loraFailState = e => (e && (e.code === 'tool_error' || e.code === 'key')) ? 'error' : 'unreachable';
   async function refreshLora() {
     const seq = ++loraSeq;
     if (!aceReady()) { loraSrv = { state: 'nocreds', msg: '' }; renderLora(); return; }
@@ -153,7 +156,7 @@
       }
     } catch (e) {
       if (seq !== loraSeq) return;
-      loraSrv = { state: 'unreachable', msg: e.message || String(e) };
+      loraSrv = { state: loraFailState(e), msg: e.message || String(e) };
     }
     applyLoraControls(); renderLora(); saveUI();
   }
@@ -169,7 +172,10 @@
       checking: 'Checking the LoRA on the pod…',
       ready: on ? 'On: the pod uses this style add-on for your songs.' : 'Off. Tick to use this style add-on.',
       notloaded: 'LoRA not loaded on server.' + (loraSrv.msg ? ' ' + loraSrv.msg : ''),
-      unreachable: 'The server isn’t reachable, so the LoRA can’t be switched. ' + (loraSrv.msg || '')
+      unreachable: 'The server isn’t reachable, so the LoRA can’t be switched. ' + (loraSrv.msg || ''),
+      // The pod answered, but with an error (e.g. HTTP 500 "Model not initialized" while it is still starting up).
+      error: 'The pod couldn’t report its LoRA, so the switch is off for now: ' + (loraSrv.msg || '')
+        + (/not initiali[sz]ed/i.test(loraSrv.msg) ? ' The pod is probably still loading its model; press Check pod again in a minute.' : ' Press Check pod to try again.')
     }[loraSrv.state] || '';
     $('loraScaleRow').hidden = !on;
     $('loraScaleV').textContent = S.loraScale.toFixed(2);
@@ -187,7 +193,7 @@
     const L = LORA();
     let st;
     try { st = await Ace.loraStatus(aceCfg.url, aceKeyVal); }
-    catch (e) { loraSrv = { state: 'unreachable', msg: e.message || '' }; renderLora(); throw new Error('Couldn’t read the LoRA state from the pod, so nothing was sent. ' + (e.message || '')); }
+    catch (e) { loraSrv = { state: loraFailState(e), msg: e.message || '' }; renderLora(); throw new Error('Couldn’t read the LoRA state from the pod, so nothing was sent. ' + (e.message || '')); }
     const loaded = st.loaded && (!st.adapters.length || st.adapters.includes(L.adapter));
     if (!loaded) {
       loraSrv = { state: 'notloaded', msg: st.loaded ? 'The pod has ' + st.adapters.join(', ') + ', not ' + L.adapter + '.' : '' }; renderLora();

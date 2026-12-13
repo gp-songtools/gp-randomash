@@ -126,7 +126,9 @@
         }
         return j.data;
       }
-      if (!res.ok) throw new AceError('The pod answered HTTP ' + res.status + '.', { code: 'tool_error' });
+      // FastAPI errors that aren't wrapped ({ "detail": "Model not initialized" }): keep the pod's own reason.
+      const detail = j && typeof j === 'object' && !Array.isArray(j) ? (typeof j.detail === 'string' ? j.detail : j.detail ? JSON.stringify(j.detail) : '') : '';
+      if (!res.ok) throw new AceError('The pod answered HTTP ' + res.status + (detail ? ': ' + String(detail).slice(0, 300) : '') + '.', { code: 'tool_error', status: res.status, detail });
       return j;
     }
   }

@@ -94,10 +94,16 @@
     setModelOptions([], aceCfg.model);
   }
   const saveAce = () => lsSet(ACECFG, JSON.stringify(aceCfg));
-  // Fill the model menu: Pod default, the models the pod reported, and the saved choice even when not listed.
-  function setModelOptions(names, selected) {
-    const list = [...new Set(names.concat(selected ? [selected] : []))];
-    $('aceModel').innerHTML = '<option value="">Pod default</option>' + list.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  /* Fill the model menu: Pod default, then the pod's loaded models, then models on its disk and the ones
+     spec_to_suno offers (Ace.ACE.KNOWN_MODELS), then the saved choice even when not listed. `checked` is
+     true once Check pod has answered, so unlisted models can be marked "not loaded on the pod". */
+  function setModelOptions(loaded, selected, available, checked) {
+    loaded = loaded || [];
+    const others = [...new Set([].concat(available || [], Ace.ACE.KNOWN_MODELS, selected ? [selected] : []))].filter(n => !loaded.includes(n));
+    const opt = (n, note) => `<option value="${esc(n)}">${esc(n)}${/turbo/i.test(n) ? ' (fast)' : ''}${note}</option>`;
+    $('aceModel').innerHTML = '<option value="">Pod default</option>'
+      + loaded.map(n => opt(n, ' (loaded)')).join('')
+      + others.map(n => opt(n, checked ? ' (not loaded on the pod)' : '')).join('');
     $('aceModel').value = selected || '';
   }
   const aceReady = () => !!Ace.podOrigin(aceCfg.url) && !!aceKeyVal;
@@ -442,8 +448,9 @@
       try {
         const r = await Ace.status(aceCfg.url, aceKeyVal);
         aceDefaultModel = r.defaultModel;
-        setModelOptions(r.models, aceCfg.model);
-        say('Online. ' + (r.models.length ? 'Loaded models: ' + r.models.join(', ') + (r.defaultModel ? ' (default ' + r.defaultModel + ')' : '') + '.' : 'The pod did not list its models; Pod default will be used.'));
+        setModelOptions(r.models, aceCfg.model, r.available, true);
+        say('Online. ' + (r.models.length ? 'Loaded: ' + r.models.join(', ') + (r.defaultModel ? ' (default ' + r.defaultModel + ')' : '') + '.' : 'The pod reports no loaded model yet; Pod default will be used.')
+          + (r.available.length ? ' Also on the pod, not loaded: ' + r.available.join(', ') + '.' : ''));
       } catch (e) { say(e.message || String(e), true); }
       finally { $('aceCheck').disabled = false; }
     };
@@ -1113,7 +1120,7 @@
     aceKey: ['Pod API key', 'The key your pod’s API asks for. On the pod it is in /workspace/.ace_env. It stays in this browser and is sent only to the pod address above, as an Authorization header. The pod allows this site only after the CORS step below, unless you run Randomash on localhost.'],
     aceRemember: ['Remember the pod key', 'Keeps the pod key in this browser’s storage so you don’t have to paste it each visit. Leave it off on shared computers; Forget removes it.'],
     aceCheck: ['Check pod', 'Asks the pod whether it is up and which models it has loaded, and fills the Model menu with them. It runs no generation. A stopped pod, a wrong key or a blocked site each give a different message.'],
-    aceModel: ['Model', 'Which ACE-Step model makes the music. Pod default uses whatever the pod loaded first. Check pod lists the loaded ones. Turbo models are fast (8 steps); SFT models sound better but need about 50.'],
+    aceModel: ['Model', 'Which ACE-Step model makes the music. Pod default uses whatever the pod loaded first. The menu offers the same models as Spec to AI Music; after Check pod, the ones the pod has loaded come first and the rest say “not loaded on the pod”, which may fail or need the pod to load them first. Turbo models are fast (8 steps); SFT models sound better but need about 50.'],
     aceSteps: ['Steps', 'How many refinement steps the pod runs. Leave it blank for the usual value: 8 for turbo models, 50 for others. More steps take longer.'],
     aceCors: ['Allow this website on the pod', 'Browsers only let a website talk to the pod if the pod allows it. ACE-Step allows localhost out of the box, so Randomash on localhost just works. For the online version, run the command shown on the pod to add this site, then restart the ACE-Step API server. Redo it if the pod’s code is replaced.'],
     vocals: ['Vocals (Lyria)', 'Lyria only; ACE-Step makes instrumentals. Off: the prompt says “instrumental”. On: the primary genre picks the vocal style, e.g. “with deep guttural growled vocals” for death metal or “with rhythmic rapped vocals” for boom bap; hover a genre to see its style. Lyria writes its own lyrics, in English. Any lyrics it returns appear as the Model note. Don’t ask for a real singer’s voice. With Stems, vocals become a fifth part.'],

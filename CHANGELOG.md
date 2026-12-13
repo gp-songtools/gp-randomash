@@ -17,6 +17,11 @@ All notable changes to Randomash, newest first. The app has no version numbers, 
 - The header button is now **API keys & settings**, with a small dot when the selected engine still needs a key.
 - Help text for the prompt, stems, splitter, Generate and Dry run now covers both engines.
 
+### Fixed
+
+- **Check pod now lists your pod's models.** It said the pod did not list them because ACE-Step answers its usual model address in a different format. The Model menu now shows the pod's loaded models first, then the ones Spec to AI Music offers (marked "not loaded on the pod" when the pod hasn't loaded them).
+
+
 ## 2026-12-01 — Songs like this mix
 
 ### Added

@@ -14,6 +14,8 @@
     MAX_RETRIES: 3,                                      // network and 5xx only, never for release_task; backoff 1.5 s * 2^n
     BACKOFF_MS: 1500,
     FILE_RE: /^\/v1\/audio\?path=[^\s]+$/,
+    // The models spec_to_suno ("Spec to AI Music") offers; shown in the menu even before Check pod.
+    KNOWN_MODELS: ['acestep-v15-xl-sft', 'acestep-v15-xl-turbo', 'acestep-v15-xl-base', 'acestep-v15-sft', 'acestep-v15-turbo', 'acestep-v15-base'],
     CORS_SNIPPET: 'sed -i \'s#allow_origins=\\["null", "http://localhost", "http://127.0.0.1"\\]#allow_origins=["null", "http://localhost", "http://127.0.0.1", "https://gp-songtools.github.io"]#\' acestep/api/route_setup.py'
   };
 
@@ -125,20 +127,39 @@
     }
   }
 
-  /* Model names from /v1/models, read loosely: {models: [{name}|string]}, a bare list, or an object keyed by name. */
+  /* Model names, read loosely. Handles ACE-Step's /v1/model_inventory ({models: [{name}], default_model}),
+     the OpenRouter-format /v1/models that ACE-Step actually serves at that address
+     ({data: [{id: "acestep/<name>", name: "ACE-Step <name>"}]}), a bare list, or an object keyed by name. */
   function modelNames(m) {
-    const list = Array.isArray(m) ? m : m && (m.models || m.available_models || m.loaded_models);
+    const list = Array.isArray(m) ? m : m && (m.models || m.available_models || m.loaded_models || (Array.isArray(m.data) ? m.data : null));
     const arr = Array.isArray(list) ? list : list && typeof list === 'object' ? Object.keys(list) : [];
-    const names = arr.map(x => (x && typeof x === 'object' ? x.name || x.model || x.model_name || x.id || x.config_path : x)).filter(n => typeof n === 'string' && n);
+    const strip = n => n.replace(/^acestep\//, '');   // OpenRouter ids carry an "acestep/" prefix
+    const names = arr.map(x => (x && typeof x === 'object' ? (x.id ? strip(String(x.id)) : x.name || x.model || x.model_name || x.config_path) : x))
+      .filter(n => typeof n === 'string' && n);
     const def = m && !Array.isArray(m) && typeof m.default_model === 'string' ? m.default_model : null;
     if (def && !names.includes(def)) names.unshift(def);
     return [...new Set(names)];
   }
 
+  /* Online check plus the pod's models. ACE-Step serves an OpenRouter-format list at /v1/models (its own router
+     is registered first and wins), so ask /v1/model_inventory, which also lists models on disk that are not
+     loaded; fall back to /v1/models on pods without it. Returns { online, models (loaded), available
+     (on the pod's disk but not loaded), defaultModel }. */
   async function status(base, key) {
     await pod(base, key, '/health', { timeout: 15000 });
+    let inv = null;
+    try { inv = await pod(base, key, '/v1/model_inventory', { timeout: 15000 }); }
+    catch (e) { if (e.code !== 'tool_error') throw e; }   // e.g. 404 on an older pod: fall back
+    if (inv && Array.isArray(inv.models)) {
+      const named = inv.models.filter(x => x && typeof x.name === 'string' && x.name);
+      const loaded = named.filter(x => x.is_loaded).map(x => x.name);
+      const available = named.filter(x => !x.is_loaded).map(x => x.name);
+      const def = typeof inv.default_model === 'string' ? inv.default_model : '';
+      return { online: true, models: loaded.length ? loaded : (def ? [def] : []), available, defaultModel: def };
+    }
     const m = await pod(base, key, '/v1/models', { timeout: 15000 });
-    return { online: true, models: modelNames(m), defaultModel: (m && !Array.isArray(m) && typeof m.default_model === 'string' && m.default_model) || '' };
+    const names = modelNames(m);
+    return { online: true, models: names, available: [], defaultModel: (m && !Array.isArray(m) && typeof m.default_model === 'string' && m.default_model) || names[0] || '' };
   }
 
   const clock = ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };

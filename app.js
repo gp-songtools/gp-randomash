@@ -385,10 +385,20 @@
     if (!S.stems || S.split) return 1;
     return Mix.rolesFor(ps()).length;
   }
+  /* Enable Generate unless a run is going or there is nothing to send, and say why when it's off for a reason
+     the person can fix (a run in progress already shows its own status and a Cancel button). */
+  function renderGen() {
+    const empty = !$('prompt').value.trim();
+    $('gen').disabled = busy || empty;
+    const note = $('genNote');
+    note.hidden = busy || !empty;
+    note.textContent = !S.genres.length ? 'Pick at least one genre to generate.'
+      : 'The prompt is empty. Type one, or press Reset to composed prompt.';
+  }
   function renderCost() {
     if (isAce()) {
       $('cost').textContent = (S.dry ? 'Dry run: no request sent. ' : '') + 'Runs on your ACE-Step pod. No per-clip charge; RunPod bills the pod by the hour while it runs.';
-      $('gen').disabled = busy || !$('prompt').value.trim();
+      renderGen();
       $('specDl').disabled = !S.genres.length;
       $('simGo').disabled = !!simCtl || !S.genres.length;
       return;
@@ -398,7 +408,7 @@
       ? `Dry run: no API call. A live run would be ${n} ${what}${n > 1 ? 's' : ''}, about $${usd.toFixed(2)}.`
       : `Estimated cost: about $${usd.toFixed(2)} (${n} ${what}${n > 1 ? 's' : ''} × $${unitCost().toFixed(2)})`
         + (balLeft() != null ? ` · leaves about ${money(balLeft() - usd)}` : '');
-    $('gen').disabled = busy || !$('prompt').value.trim();
+    renderGen();
     $('specDl').disabled = !S.genres.length;
     $('simGo').disabled = !!simCtl || !S.genres.length;
   }
@@ -653,7 +663,7 @@
 
   function setBusy(on) {
     busy = on;
-    $('gen').disabled = on || !$('prompt').value.trim();
+    renderGen();
     $('cancel').hidden = !on;
     $('surprise').disabled = on;
     renderLora();   // the LoRA switch is locked while a run is going, so it always shows what was sent

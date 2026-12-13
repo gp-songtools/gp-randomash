@@ -16,6 +16,7 @@ All notable changes to Randomash, newest first. The app has no version numbers, 
 
 ### Changed
 
+- When **Generate** is greyed out because there's nothing to send, a short note under it now says why: pick at least one genre, or the prompt is empty.
 - The header button is now **API keys & settings**, with a small dot when the selected engine still needs a key.
 - Help text for the prompt, stems, splitter, Generate and Dry run now covers both engines.
 

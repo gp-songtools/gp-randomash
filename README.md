@@ -55,6 +55,14 @@ Redo it if the pod's code is replaced or the pod is rebuilt. Until then the page
 - Switching engine rebuilds the prompt; edits made for the other engine are dropped.
 - **Download song spec (loop)** for Suno keeps working and uses the Lyria-style sentence.
 
+**LoRA switch (style add-on).** If your pod's start script loads a LoRA, a **LoRA: Alt rock** switch appears under Duration.
+- **It's one setting for the whole pod, not per song.** On every Generate, Randomash reads the pod's LoRA state, then sets the strength (only when on, `POST /v1/lora/scale`) and the switch (`POST /v1/lora/toggle`) right before each song is submitted. Stems are four songs, so this happens before each one. Runs go one at a time, so no other toggle is sent until a song has finished. If setting the LoRA fails, the song is not sent and the error is shown.
+- **Trigger word.** While the switch is on, the LoRA's trigger word (`roti-4ltrntv` for Alt rock) is put at the start of the prompt that is sent; while it's off, it is taken out. Only the sent prompt changes, never your text box; a note under the prompt box says what is added or left out.
+- **Strength** is a slider from 0 to 1 (default 1), shown only while the switch is on.
+- **The switch starts from the pod's real state** (`GET /v1/lora/status`) when the page opens, when you switch to ACE-Step, after Check pod, and when you change the pod address or key. It's greyed out with "LoRA not loaded on server" when the pod was started without the LoRA, and disabled with "The server isn't reachable" when the pod doesn't answer. With no LoRA loaded and the switch off, songs are sent without any LoRA requests.
+- The LoRA's name, adapter name and trigger word live in one place, `ACE.LORAS` at the top of `ace.js`, so more LoRAs can be added later as a picker.
+- Dry run shows the LoRA requests along with the song request. History records whether the LoRA was on and at what strength, and restoring a run sets the switch to match; it reaches the pod on the next Generate.
+
 ### Dry run (start here)
 
 **Dry run** is on by default. It shows the exact request (endpoint, body, seed) and the cost a live run would incur, and calls nothing. Turn it off in the header when you're ready for real generations. Adding `?dry=1` to the URL forces it on.

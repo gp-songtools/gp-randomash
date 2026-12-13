@@ -16,8 +16,12 @@
     genres: [], tempo: 120, energy: 50, mood: 'cinematic', key: 'minor', root: '', mode: '', arrangement: 'none',
     seed: randSeed(), seedRandom: true, vocals: false, stems: false, split: false, dry: true, length: Lyria.LYRIA.DEFAULT_LENGTH,
     engine: 'lyria', aceSeconds: Ace.ACE.DURATION.def,
+    loraOn: false, loraScale: 1, loraId: Ace.ACE.LORAS[0].id,   // ACE-Step LoRA switch; the pod's real state wins on load
     promptEdited: false, prompt: ''
   };
+  /* What the pod says about the LoRA, read from /v1/lora/status (never saved):
+     nocreds | checking | ready | notloaded | unreachable. Only 'ready' enables the switch. */
+  let loraSrv = { state: 'nocreds', msg: '' }, loraSeq = 0;
   let tempoTouched = false, busy = false, abortCtl = null, currentRunId = null, apiKey = '';
   // ACE-Step pod: address, model and steps are saved in randomash.ace.v1; the key only when Remember is ticked.
   let aceKeyVal = '', aceCfg = { url: '', model: '', steps: 0 }, aceDefaultModel = '';
@@ -46,8 +50,9 @@
     IDX = Mix.index(cat);
     buildControls(); buildPicker(); loadUI(); loadKey(); loadAce(); wire();
     if (qs.get('dry') === '1') S.dry = true;
-    applyStateToControls(); renderAll();
+    applyStateToControls(); applyLoraControls(); renderAll();
     renderBalance();
+    if (isAce()) refreshLora();                                       // read the pod's real LoRA state on open
     await initFolder(); await renderHistory();
   }
 
@@ -65,7 +70,9 @@
       if (Lyria.LYRIA.LENGTHS[u.length]) S.length = u.length;
       if (u.engine === 'ace' || u.engine === 'lyria') S.engine = u.engine;
       if (Number.isFinite(u.aceSeconds)) S.aceSeconds = aceSecs(u.aceSeconds);
-      for (const k of ['seedRandom', 'vocals', 'stems', 'split', 'dry', 'promptEdited']) if (typeof u[k] === 'boolean') S[k] = u[k];
+      for (const k of ['seedRandom', 'vocals', 'stems', 'split', 'dry', 'promptEdited', 'loraOn']) if (typeof u[k] === 'boolean') S[k] = u[k];
+      if (Number.isFinite(u.loraScale) && u.loraScale >= 0 && u.loraScale <= 1) S.loraScale = u.loraScale;
+      if (Ace.ACE.LORAS.some(l => l.id === u.loraId)) S.loraId = u.loraId;
       if (typeof u.prompt === 'string') S.prompt = u.prompt;
       tempoTouched = !!u.tempoTouched;
     } catch (_) {}
@@ -119,6 +126,78 @@
     $('setPanel').hidden = false; $('setBtn').setAttribute('aria-expanded', true);
     if (focusId) $(focusId).focus();
   }
+  // ---------- ACE-Step LoRA switch ----------
+  /* The LoRA is a server-wide setting on the pod, not part of a song. Rules (from the LoRA handoff):
+     read the real state when the page opens; on Generate, set strength (when on) and the toggle right before
+     each song is submitted, one song at a time; if setting it fails, the song is not sent; the trigger word
+     goes only into the prompt that is sent, never into the text box. */
+  const LORA = () => Ace.loraById(S.loraId);
+  const loraUsable = () => isAce() && loraSrv.state === 'ready';
+  // The prompt actually sent to the pod: trigger word in front while the LoRA is on, taken out while it is off.
+  const sendPrompt = (p, on) => Ace.withTrigger(p, LORA().trigger, !!on);
+  async function refreshLora() {
+    const seq = ++loraSeq;
+    if (!aceReady()) { loraSrv = { state: 'nocreds', msg: '' }; renderLora(); return; }
+    loraSrv = { state: 'checking', msg: '' }; renderLora();
+    try {
+      const st = await Ace.loraStatus(aceCfg.url, aceKeyVal);
+      if (seq !== loraSeq) return;                                  // a newer check is running
+      const L = LORA();
+      if (!st.loaded) loraSrv = { state: 'notloaded', msg: '' };
+      else if (st.adapters.length && !st.adapters.includes(L.adapter)) loraSrv = { state: 'notloaded', msg: 'The pod has ' + st.adapters.join(', ') + ', not ' + L.adapter + '.' };
+      else {
+        loraSrv = { state: 'ready', msg: '' };
+        S.loraOn = st.on;                                             // the pod's real state wins over the saved one
+        const sc = Number.isFinite(+st.scales[L.adapter]) ? +st.scales[L.adapter] : st.scale;
+        if (Number.isFinite(sc) && sc >= 0 && sc <= 1) S.loraScale = Math.round(sc * 100) / 100;
+      }
+    } catch (e) {
+      if (seq !== loraSeq) return;
+      loraSrv = { state: 'unreachable', msg: e.message || String(e) };
+    }
+    applyLoraControls(); renderLora(); saveUI();
+  }
+  function applyLoraControls() { $('loraOn').checked = S.loraOn; $('loraScale').value = S.loraScale; }
+  function renderLora() {
+    const ace = isAce(), L = LORA(), ready = loraUsable(), on = ready && S.loraOn;
+    $('loraRow').hidden = !ace;
+    $('loraName').textContent = L.name;
+    $('loraOn').disabled = !ready || busy;
+    $('loraOn').closest('.check-line').classList.toggle('disabled', !ready);
+    $('loraState').textContent = {
+      nocreds: 'Add the pod address and key in API keys & settings to use it.',
+      checking: 'Checking the LoRA on the pod…',
+      ready: on ? 'On: the pod uses this style add-on for your songs.' : 'Off. Tick to use this style add-on.',
+      notloaded: 'LoRA not loaded on server.' + (loraSrv.msg ? ' ' + loraSrv.msg : ''),
+      unreachable: 'The server isn’t reachable, so the LoRA can’t be switched. ' + (loraSrv.msg || '')
+    }[loraSrv.state] || '';
+    $('loraScaleRow').hidden = !on;
+    $('loraScaleV').textContent = S.loraScale.toFixed(2);
+    // Note under the prompt box about the trigger word, which only goes into the prompt that is sent.
+    const typed = $('prompt').value, has = Ace.withTrigger(typed, L.trigger, false) !== typed.trim();
+    const note = $('loraNote');
+    note.hidden = !ace || (!on && !has);
+    note.innerHTML = on ? `Adds: <code>${esc(L.trigger)}</code> (the LoRA’s trigger word, at the start of the prompt that is sent)`
+      : `Leaves out <code>${esc(L.trigger)}</code>: the LoRA is off, so its trigger word isn’t sent.`;
+  }
+  /* Run before an ACE-Step Generate: re-read the pod's LoRA state, then say what to send with each song.
+     Returns { apply: {on, scale, adapter} | null, on }. Throws (and nothing is sent) when the switch can't
+     be honoured. */
+  async function loraPlanForRun() {
+    const L = LORA();
+    let st;
+    try { st = await Ace.loraStatus(aceCfg.url, aceKeyVal); }
+    catch (e) { loraSrv = { state: 'unreachable', msg: e.message || '' }; renderLora(); throw new Error('Couldn’t read the LoRA state from the pod, so nothing was sent. ' + (e.message || '')); }
+    const loaded = st.loaded && (!st.adapters.length || st.adapters.includes(L.adapter));
+    if (!loaded) {
+      loraSrv = { state: 'notloaded', msg: st.loaded ? 'The pod has ' + st.adapters.join(', ') + ', not ' + L.adapter + '.' : '' }; renderLora();
+      if (S.loraOn) throw new Error('The LoRA is switched on here, but it isn’t loaded on the server, so nothing was sent. Restart the pod with the LoRA, or turn the switch off.');
+      return { apply: null, on: false };                            // nothing to switch; the trigger word is left out
+    }
+    loraSrv = { state: 'ready', msg: '' }; renderLora();
+    return { apply: { on: S.loraOn, scale: S.loraScale, adapter: L.adapter }, on: S.loraOn };
+  }
+
   const aceModelNow = () => aceCfg.model || '';
   function aceBody(prompt) {
     return Ace.requestBody({ prompt, duration: S.aceSeconds, seed: S.seed, bpm: S.tempo, keyScale: Mix.specKey(S),
@@ -260,6 +339,7 @@
     $('modeRow').hidden = S.key !== 'modal';
     const ace = isAce();
     $('lengthWrap').hidden = ace; $('aceDurRow').hidden = !ace; $('vocalsRow').hidden = ace;
+    renderLora();
     $('aceDurV').textContent = clock(S.aceSeconds);
     $('aceDur').setAttribute('aria-valuetext', clock(S.aceSeconds));
     $('promptLbl').textContent = ace ? 'ACE-Step tags' : 'Lyria prompt';
@@ -278,6 +358,7 @@
     st.textContent = S.promptEdited ? 'Edited' : S.genres.length ? 'Live' : 'Example preview';
     st.classList.toggle('edited', S.promptEdited);
     $('promptReset').hidden = !S.promptEdited;
+    renderLora();
   }
 
   function plannedCalls() {
@@ -375,8 +456,12 @@
       S.promptEdited = false;
       renderAll(); renderBalance();
       setStatus(reset ? 'Prompt rebuilt for ' + (isAce() ? 'ACE-Step' : 'Lyria') + ': your edits to the other engine’s prompt were dropped.' : '');
+      if (isAce()) refreshLora();
     };
     $('aceDur').oninput = e => { S.aceSeconds = aceSecs(+e.target.value); renderControls(); saveUI(); };
+    // The switch only changes what is sent on the next Generate; nothing goes to the pod until then.
+    $('loraOn').onchange = e => { S.loraOn = e.target.checked; renderLora(); saveUI(); };
+    $('loraScale').oninput = e => { S.loraScale = Math.max(0, Math.min(1, +e.target.value || 0)); renderLora(); saveUI(); };
     $('lengthSeg').onchange = e => {
       const from = LEN().promptLength;
       S.length = e.target.value;
@@ -430,6 +515,9 @@
     $('acePodUrl').addEventListener('input', () => podUrlChanged(false));
     $('acePodUrl').addEventListener('change', () => podUrlChanged(true));
     $('aceKey').addEventListener('input', e => { aceKeyVal = e.target.value.trim(); if ($('aceRemember').checked) lsSet(ACEKEY, aceKeyVal || null); renderKeyMarker(); });
+    // Re-read the LoRA state once a key or address has been entered (not on every keystroke).
+    $('aceKey').addEventListener('change', () => { if (isAce()) refreshLora(); });
+    $('acePodUrl').addEventListener('change', () => { if (isAce()) refreshLora(); });
     $('aceRemember').onchange = e => lsSet(ACEKEY, e.target.checked && aceKeyVal ? aceKeyVal : null);
     $('aceKeyShow').onclick = () => { const k = $('aceKey'); k.type = k.type === 'password' ? 'text' : 'password'; $('aceKeyShow').textContent = k.type === 'password' ? 'Show' : 'Hide'; };
     $('aceKeyForget').onclick = () => { aceKeyVal = ''; $('aceKey').value = ''; $('aceRemember').checked = false; lsSet(ACEKEY, null); renderKeyMarker(); setStatus('Pod key removed from this page and from this browser’s storage.', null, 'settingsStatus'); };
@@ -451,6 +539,7 @@
         setModelOptions(r.models, aceCfg.model, r.available, true);
         say('Online. ' + (r.models.length ? 'Loaded: ' + r.models.join(', ') + (r.defaultModel ? ' (default ' + r.defaultModel + ')' : '') + '.' : 'The pod reports no loaded model yet; Pod default will be used.')
           + (r.available.length ? ' Also on the pod, not loaded: ' + r.available.join(', ') + '.' : ''));
+        refreshLora();
       } catch (e) { say(e.message || String(e), true); }
       finally { $('aceCheck').disabled = false; }
     };
@@ -529,6 +618,7 @@
     $('gen').disabled = on || !$('prompt').value.trim();
     $('cancel').hidden = !on;
     $('surprise').disabled = on;
+    renderLora();   // the LoRA switch is locked while a run is going, so it always shows what was sent
   }
 
   async function generate() {
@@ -553,6 +643,15 @@
     }
     if (Store.folderName()) { try { await Store.folderReady(true); } catch (_) {} }
 
+    // ACE-Step: read the pod's LoRA state first. If the switch can't be honoured, nothing is sent.
+    let lora = { apply: null, on: false };
+    if (ace) {
+      setBusy(true);                                                  // no second Generate while this check runs
+      setStatus('Checking the LoRA on the pod…', 'busy');
+      try { lora = await loraPlanForRun(); }
+      catch (e) { setBusy(false); setStatus(e.message || String(e), 'err'); return; }
+    }
+
     const now = new Date(), id = stamp(now) + '_' + runSlug();
     const run = {
       id, timestamp: now.toISOString(),
@@ -560,6 +659,7 @@
       sliders: { tempo: S.tempo, energy: S.energy, mood: S.mood, key: S.key, root: S.root, mode: S.key === 'modal' ? S.mode : '', arrangement: S.arrangement },
       prompt, promptEdited: S.promptEdited, seed: S.seed, seedSent: true, model: ace ? (aceModelNow() || 'pod default') : Lyria.modelFor(length), length, vocals: vocalsOn(), mode,
       engine: S.engine, ...(ace ? { durationSec: S.aceSeconds } : {}),
+      ...(ace ? { lora: lora.apply ? { id: LORA().id, name: LORA().name, on: lora.on, scale: lora.on ? S.loraScale : null, trigger: lora.on ? LORA().trigger : '' } : null } : {}),
       files: [], refusals: [], modelText: '', estCostUsd: +cost.toFixed(2), spentUsd: 0, rating: 0, starred: false, notes: ''
     };
     currentRunId = id;
@@ -573,7 +673,9 @@
         const tag = ace ? `${c.label} (${i + 1} of ${calls.length}): ` : '';
         try {
           const r = ace
-            ? await Ace.generate({ base: aceCfg.url, key: aceKeyVal, body: aceBody(c.prompt), signal: abortCtl.signal, onStatus: t => setStatus(tag + t, 'busy') })
+            // The toggle goes right before each song (stems are separate songs); runs are one at a time, so no
+            // other toggle is sent until this song has finished.
+            ? await Ace.generate({ base: aceCfg.url, key: aceKeyVal, body: aceBody(sendPrompt(c.prompt, lora.on)), lora: lora.apply, signal: abortCtl.signal, onStatus: t => setStatus(tag + t, 'busy') })
             : await Lyria.generate({ key: apiKey, prompt: c.prompt, seed: S.seed, length, signal: abortCtl.signal, onStatus: t => setStatus(t, 'busy') });
           // A returned Lyria clip is billed; refusals and errors are assumed not to be. ACE-Step never touches the balance.
           if (!ace) { run.spentUsd = Math.round((run.spentUsd + unit) * 10000) / 10000; balSpend(unit); }
@@ -632,10 +734,16 @@
     const ace = isAce();
     $('resultMeta').textContent = `${calls.length} request${calls.length > 1 ? 's' : ''} · ` + (ace ? 'no per-clip charge' : `about $${cost.toFixed(2)} if live`);
     const url = Lyria.LYRIA.API + 'models/' + Lyria.modelFor(S.length) + ':generateContent';
-    const pod = (Ace.podOrigin(aceCfg.url) || '<your pod address>') + '/release_task';
-    $('result').innerHTML = calls.map(c => `
+    const base = Ace.podOrigin(aceCfg.url) || '<your pod address>', pod = base + '/release_task', L = LORA();
+    // LoRA as it would be sent: off when the pod has reported it isn't loaded (nothing to switch then).
+    const loraSent = ace && loraSrv.state !== 'notloaded', loraOn = loraSent && S.loraOn;
+    const req = (path, body) => `POST ${esc(base + path)}\nAuthorization: Bearer ••••\n\n${esc(JSON.stringify(body, null, 2))}`;
+    const loraSteps = !loraSent ? '' : (loraOn ? req('/v1/lora/scale', { scale: S.loraScale, adapter_name: L.adapter }) + '\n\n' : '') + req('/v1/lora/toggle', { use_lora: loraOn }) + '\n\n';
+    $('result').innerHTML = (ace ? `<p class="hint">First <code>GET ${esc(base)}/v1/lora/status</code> reads the pod’s LoRA state. ${loraSent
+        ? 'Then, right before each song below, the LoRA is set to match the switch:' : 'The pod reported the LoRA isn’t loaded, so no LoRA requests are sent and the trigger word is left out.'}</p>` : '')
+      + calls.map(c => `
       <div><b>${esc(c.label)}</b>
-      <pre class="reqbox">${ace ? `POST ${esc(pod)}\nAuthorization: Bearer ••••\n\n${esc(JSON.stringify(aceBody(c.prompt), null, 2))}`
+      <pre class="reqbox">${ace ? loraSteps + `POST ${esc(pod)}\nAuthorization: Bearer ••••\n\n${esc(JSON.stringify(aceBody(sendPrompt(c.prompt, loraOn)), null, 2))}`
         : `POST ${esc(url)}\nx-goog-api-key: ••••\n\n${esc(JSON.stringify(Lyria.requestBody(c.prompt, S.seed, Lyria.LYRIA.SEND_SEED), null, 2))}`}</pre></div>`).join('')
       + (ace ? '<p class="hint">Then the pod is asked for the result every few seconds and the audio is downloaded from it.</p>' : '')
       + (mode === 'mix+split' ? '<p class="hint">Then the mix would be split into drums, bass and other by gp-master in this browser.</p>' : '');
@@ -1017,7 +1125,7 @@
           <button type="button" class="star${r.starred ? ' on' : ''}" data-act="star" aria-pressed="${!!r.starred}" aria-label="Star">${r.starred ? '★' : '☆'}</button>
           <button type="button" class="main" data-act="restore" title="Restore these genres and settings">
             <span class="gn">${esc((r.genreNames || r.genres || []).join(' + '))}</span>
-            <span class="meta">${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${esc(sl.mood || '')} · ${sl.tempo || '?'} BPM${(() => { const k = Mix.keyLabel(sl.key, sl.root, sl.mode); return k ? ' · ' + esc(k) : ''; })()} · ${r.engine === 'ace' ? 'ACE-Step · ' + clock(r.durationSec || 0) : (r.length === 'full' ? 'song' : 'clip') + (r.vocals ? ' · vocals' : '')} ·${esc(r.mode || 'mix')} · seed ${r.seed}${r.seedSent === false ? ' (not sent)' : ''}</span>
+            <span class="meta">${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${esc(sl.mood || '')} · ${sl.tempo || '?'} BPM${(() => { const k = Mix.keyLabel(sl.key, sl.root, sl.mode); return k ? ' · ' + esc(k) : ''; })()} · ${r.engine === 'ace' ? 'ACE-Step · ' + clock(r.durationSec || 0) + (r.lora && r.lora.on ? ' · LoRA ' + esc(r.lora.name) + ' ' + (+r.lora.scale).toFixed(2) : '') :(r.length === 'full' ? 'song' : 'clip') + (r.vocals ? ' · vocals' : '')} ·${esc(r.mode || 'mix')} · seed ${r.seed}${r.seedSent === false ? ' (not sent)' : ''}</span>
           </button>
         </div>
         <div class="row" style="margin-top:4px">
@@ -1077,7 +1185,13 @@
     S.seed = r.seed | 0; S.seedRandom = false;
     S.stems = r.mode === 'stems' || r.mode === 'mix+split'; S.split = r.mode === 'mix+split';
     S.engine = r.engine === 'ace' ? 'ace' : 'lyria';                 // runs from before ACE-Step were Lyria
-    if (S.engine === 'ace') { if (Number.isFinite(r.durationSec)) S.aceSeconds = aceSecs(r.durationSec); }
+    if (S.engine === 'ace') {
+      if (Number.isFinite(r.durationSec)) S.aceSeconds = aceSecs(r.durationSec);
+      // The switch is set from the run; it goes to the pod on the next Generate. Runs from before the switch were off.
+      S.loraOn = !!(r.lora && r.lora.on);
+      if (r.lora && r.lora.on && Number.isFinite(+r.lora.scale)) S.loraScale = Math.max(0, Math.min(1, +r.lora.scale));
+      applyLoraControls();
+    }
     else {
       S.length = Lyria.LYRIA.LENGTHS[r.length] ? r.length : 'clip';   // runs from before the option were clips
       S.vocals = r.vocals === true;                                    // older runs were all instrumental
@@ -1121,7 +1235,9 @@
     aceRemember: ['Remember the pod key', 'Keeps the pod key in this browser’s storage so you don’t have to paste it each visit. Leave it off on shared computers; Forget removes it.'],
     aceCheck: ['Check pod', 'Asks the pod whether it is up and which models it has loaded, and fills the Model menu with them. It runs no generation. A stopped pod, a wrong key or a blocked site each give a different message.'],
     aceModel: ['Model', 'Which ACE-Step model makes the music. Pod default uses whatever the pod loaded first. The menu offers the same models as Spec to AI Music; after Check pod, the ones the pod has loaded come first and the rest say “not loaded on the pod”, which may fail or need the pod to load them first. Turbo models are fast (8 steps); SFT models sound better but need about 50.'],
-    aceSteps: ['Steps', 'How many refinement steps the pod runs. Leave it blank for the usual value: 8 for turbo models, 50 for others. More steps take longer.'],
+    lora: ['LoRA', 'A style add-on loaded on your pod (Alt rock). It is one setting for the whole pod, not per song: on each Generate, Randomash sets it to match this switch right before sending each song, and if that fails the song isn’t sent. On, the LoRA’s trigger word is added to the start of the prompt that is sent (your text box isn’t changed); off, it is left out. The switch starts from the pod’s real state when the page opens, and is greyed out when the pod has no LoRA loaded or can’t be reached.'],
+    loraScale: ['LoRA strength', 'How strongly the LoRA shapes the sound, from 0 (no effect) to 1 (full). Sent to the pod right before the switch on each Generate. Shown only while the LoRA is on.'],
+    aceSteps: ['Steps','How many refinement steps the pod runs. Leave it blank for the usual value: 8 for turbo models, 50 for others. More steps take longer.'],
     aceCors: ['Allow this website on the pod', 'Browsers only let a website talk to the pod if the pod allows it. ACE-Step allows localhost out of the box, so Randomash on localhost just works. For the online version, run the command shown on the pod to add this site, then restart the ACE-Step API server. Redo it if the pod’s code is replaced.'],
     vocals: ['Vocals (Lyria)', 'Lyria only; ACE-Step makes instrumentals. Off: the prompt says “instrumental”. On: the primary genre picks the vocal style, e.g. “with deep guttural growled vocals” for death metal or “with rhythmic rapped vocals” for boom bap; hover a genre to see its style. Lyria writes its own lyrics, in English. Any lyrics it returns appear as the Model note. Don’t ask for a real singer’s voice. With Stems, vocals become a fifth part.'],
     stems: ['Stems', 'Makes separate generations for drums, bass, chords and pads, and melody (plus vocals with Lyria when Vocals is on), all with the same tempo, key and seed. Four or five times the cost with Lyria, four pod runs with ACE-Step, and as separate takes they may not line up perfectly.'],

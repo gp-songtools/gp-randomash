@@ -14,6 +14,10 @@
     MAX_RETRIES: 3,                                      // network and 5xx only, never for release_task; backoff 1.5 s * 2^n
     BACKOFF_MS: 1500,
     FILE_RE: /^\/v1\/audio\?path=[^\s]+$/,
+    /* LoRAs the pod's start script loads (one config object each, so a picker can come later).
+       `adapter` is the name the pod loaded it under; `trigger` is added to the start of the prompt that is
+       SENT (never the text the user typed) while the LoRA is on, and taken out while it is off. */
+    LORAS: [{ id: 'alt_rock', name: 'Alt rock', adapter: 'alt_rock', trigger: 'roti-4ltrntv' }],
     // The models spec_to_suno ("Spec to AI Music") offers; shown in the menu even before Check pod.
     KNOWN_MODELS: ['acestep-v15-xl-sft', 'acestep-v15-xl-turbo', 'acestep-v15-xl-base', 'acestep-v15-sft', 'acestep-v15-turbo', 'acestep-v15-base'],
     CORS_SNIPPET: 'sed -i \'s#allow_origins=\\["null", "http://localhost", "http://127.0.0.1"\\]#allow_origins=["null", "http://localhost", "http://127.0.0.1", "https://gp-songtools.github.io"]#\' acestep/api/route_setup.py'
@@ -162,13 +166,52 @@
     return { online: true, models: names, available: [], defaultModel: (m && !Array.isArray(m) && typeof m.default_model === 'string' && m.default_model) || names[0] || '' };
   }
 
+  // ---- LoRA (style add-on). The switch is server-wide, not per song: see generate() for the order. ----
+  const loraById = id => ACE.LORAS.find(l => l.id === id) || ACE.LORAS[0];
+  const reEsc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Adapter names from /v1/lora/status `adapters`, read loosely: a list of names or objects, or an object keyed by name.
+  function adapterNames(a) {
+    const arr = Array.isArray(a) ? a : a && typeof a === 'object' ? Object.keys(a) : [];
+    return arr.map(x => typeof x === 'string' ? x : x && (x.name || x.adapter_name || x.id)).filter(n => typeof n === 'string' && n);
+  }
+  /* GET /v1/lora/status -> { loaded, on, scale, adapters, scales }. `loaded` false means the pod was started
+     without the LoRA. */
+  async function loraStatus(base, key, signal) {
+    const d = await pod(base, key, '/v1/lora/status', { timeout: 15000, signal }) || {};
+    return { loaded: !!d.lora_loaded, on: !!d.use_lora, scale: Number.isFinite(+d.lora_scale) ? +d.lora_scale : 1,
+      adapters: adapterNames(d.adapters), scales: d.scales && typeof d.scales === 'object' ? d.scales : {} };
+  }
+  /* Set the server's LoRA to match the switch: strength first (only when on), then the toggle.
+     Throws AceError code 'lora' on any failure, so the caller never sends a song in the wrong style. */
+  async function loraApply(base, key, o) {
+    const on = !!o.on, fail = e => new AceError('The LoRA switch failed, so the song was not sent: ' + (e && e.message || e), { code: 'lora' });
+    try {
+      if (on) await pod(base, key, '/v1/lora/scale', { method: 'POST', signal: o.signal,
+        body: { scale: Math.max(0, Math.min(1, Number.isFinite(+o.scale) ? +o.scale : 1)), adapter_name: o.adapter } });
+      const d = await pod(base, key, '/v1/lora/toggle', { method: 'POST', body: { use_lora: on }, signal: o.signal });
+      if (d && typeof d.use_lora === 'boolean' && d.use_lora !== on) throw new Error('the pod reports the LoRA is still ' + (d.use_lora ? 'on' : 'off') + '.');
+    } catch (e) { if (e && e.code === 'cancelled') throw e; throw fail(e); }
+  }
+  /* The prompt to SEND: every occurrence of the trigger word is taken out (whole word, any case); when on, it is
+     then put once at the very start. So it is never doubled, and an "on" prompt always starts with it. */
+  function withTrigger(prompt, trigger, on) {
+    const p = String(prompt || '').trim();
+    if (!trigger) return p;
+    const rest = p.replace(new RegExp('(^|[\\s,])' + reEsc(trigger) + '(?=$|[\\s,.])', 'gi'), '$1')
+      .replace(/(\s*,\s*){2,}/g, ', ').replace(/^[\s,]+|[\s,]+$/g, '').replace(/[ \t]{2,}/g, ' ').trim();
+    return on ? (rest ? trigger + ', ' + rest : trigger) : rest;
+  }
+
   const clock = ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
-  /* Generate one track. opts: { base, key, body, signal, onStatus(text) }.
+  /* Generate one track. opts: { base, key, body, signal, onStatus(text), lora }.
+     `lora` ({ on, scale, adapter }) sets the server's LoRA right before this song is submitted; the caller runs
+     songs one at a time, so no other toggle is sent until this one has finished. Omit it to leave the LoRA alone.
      Returns { bytes, mime, text, seedSent, model, seed, attempts }. */
   async function generate(opts) {
     const say = opts.onStatus || (() => {});
     const t0 = Date.now(), sig = opts.signal;
+    if (opts.lora) { say('Setting the LoRA ' + (opts.lora.on ? 'on' : 'off') + ' on the pod…'); await loraApply(opts.base, opts.key, Object.assign({ signal: sig }, opts.lora)); }
     say('Sending the request to the pod…');
     // Sent once, never retried: a retry after a lost reply would queue a duplicate job on the pod.
     const task = await pod(opts.base, opts.key, '/release_task', { method: 'POST', body: opts.body, signal: sig, noRetry: true });
@@ -205,7 +248,8 @@
     }
   }
 
-  const api = { ACE, AceError, podOrigin, stepsFor, requestBody, pod, status, generate, modelNames, clock };
+  const api = { ACE, AceError, podOrigin, stepsFor, requestBody, pod, status, generate, modelNames, clock,
+    loraById, loraStatus, loraApply, withTrigger, adapterNames };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Ace = api;
 })(typeof self !== 'undefined' ? self : this);

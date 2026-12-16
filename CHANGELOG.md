@@ -2,6 +2,12 @@
 
 All notable changes to Randomash, newest first. The app has no version numbers, so entries are grouped by date.
 
+## 2026-12-16 — Heard before
+
+### Added
+
+- **Hear a mix you've already made.** When the genres in your mix match a run you've made before (same genres, in any order), one of its saved clips starts playing in a **Heard before** row under Current mix. With several matching runs it picks one at random, and **Another** plays a different one. It stops when you change the mix or press Generate, and never starts by itself on page load or when you restore a run from History. Turn it off with **Auto-play matches** in History.
+
 ## 2026-12-13 — ACE-Step engine
 
 ### Added

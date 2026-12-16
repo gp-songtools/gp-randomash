@@ -113,6 +113,16 @@
       </div>
     </div>
     <div id="mixChips" class="mixchips" aria-live="polite"></div>
+    <div class="heard" id="heard" hidden>
+      <button type="button" class="pp" id="heardPlay" aria-label="Play the clip from your history">▶</button>
+      <div class="heard-text">
+        <span><b>Heard before</b> <span id="heardWhat"></span></span>
+        <span class="heard-bar" aria-hidden="true"><span id="heardProg"></span></span>
+      </div>
+      <button type="button" class="ghost small" id="heardNext" hidden>Another</button>
+      <button type="button" class="ghost small" id="heardStop">Stop</button>
+      <button type="button" class="info" data-info="heard"></button>
+    </div>
     <a class="jump" href="#prompt-section">Go to prompt</a>
     <p class="warn" id="tooMany" hidden>More than 4 genres usually makes a muddy prompt. Lyria tends to average them out.</p>
   </section>
@@ -234,6 +244,7 @@
   <div class="row histhead">
     <h2>History <button type="button" class="info" data-info="history"></button></h2><span class="spacer"></span>
     <label class="chk tiny"><input type="checkbox" id="starOnly" name="starOnly"><span>★ only</span></label><button type="button" class="info" data-info="starOnly"></button>
+    <label class="chk tiny"><input type="checkbox" id="autoMatch" name="autoMatch"><span>Auto-play matches</span></label><button type="button" class="info" data-info="autoMatch"></button>
   </div>
   <div class="row">
     <button class="ghost small" id="histExport" type="button">Export history.json</button>

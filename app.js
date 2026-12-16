@@ -17,6 +17,7 @@
     seed: randSeed(), seedRandom: true, vocals: false, stems: false, split: false, dry: true, length: Lyria.LYRIA.DEFAULT_LENGTH,
     engine: 'lyria', aceSeconds: Ace.ACE.DURATION.def,
     loraOn: false, loraScale: 1, loraId: Ace.ACE.LORAS[0].id,   // ACE-Step LoRA switch; the pod's real state wins on load
+    autoMatch: true,                                            // play a saved clip when the mix matches a past run
     promptEdited: false, prompt: ''
   };
   /* What the pod says about the LoRA, read from /v1/lora/status (never saved):
@@ -50,6 +51,7 @@
     IDX = Mix.index(cat);
     buildControls(); buildPicker(); loadUI(); loadKey(); loadAce(); wire();
     if (qs.get('dry') === '1') S.dry = true;
+    heard.key = genreKey(S.genres);                                   // no "Heard before" clip on page load
     applyStateToControls(); applyLoraControls(); renderAll();
     renderBalance();
     if (isAce()) { refreshLora(); learnDefaultModel(); }              // read the pod's LoRA state and default model on open
@@ -70,7 +72,7 @@
       if (Lyria.LYRIA.LENGTHS[u.length]) S.length = u.length;
       if (u.engine === 'ace' || u.engine === 'lyria') S.engine = u.engine;
       if (Number.isFinite(u.aceSeconds)) S.aceSeconds = aceSecs(u.aceSeconds);
-      for (const k of ['seedRandom', 'vocals', 'stems', 'split', 'dry', 'promptEdited', 'loraOn']) if (typeof u[k] === 'boolean') S[k] = u[k];
+      for (const k of ['seedRandom', 'vocals', 'stems', 'split', 'dry', 'promptEdited', 'loraOn', 'autoMatch']) if (typeof u[k] === 'boolean') S[k] = u[k];
       if (Number.isFinite(u.loraScale) && u.loraScale >= 0 && u.loraScale <= 1) S.loraScale = u.loraScale;
       if (Ace.ACE.LORAS.some(l => l.id === u.loraId)) S.loraId = u.loraId;
       if (typeof u.prompt === 'string') S.prompt = u.prompt;
@@ -306,7 +308,7 @@
     const l = document.querySelector(`#lengthSeg input[value="${S.length}"]`); if (l) l.checked = true;
     const en = document.querySelector(`#engineSeg input[value="${S.engine}"]`); if (en) en.checked = true;
     $('aceDur').value = S.aceSeconds;
-    $('seed').value = S.seed; $('seedRandom').checked = S.seedRandom;
+    $('seed').value = S.seed; $('seedRandom').checked = S.seedRandom; $('autoMatch').checked = S.autoMatch;
     $('vocals').checked = S.vocals; $('stems').checked = S.stems; $('split').checked = S.split; $('dry').checked = S.dry;
     if (S.promptEdited) $('prompt').value = S.prompt;
   }
@@ -330,7 +332,76 @@
   }
 
   // ---------- render ----------
-  function renderAll() { renderChips(); renderMix(); renderControls(); renderPrompt(); renderCost(); renderKeyMarker(); saveUI(); }
+  function renderAll() { renderChips(); renderMix(); renderControls(); renderPrompt(); renderCost(); renderKeyMarker(); saveUI(); mixChanged(); }
+
+  // ---------- "Heard before": play a saved clip when the mix matches a past run ----------
+  /* A match is a past run with the same SET of genres (order doesn't matter; mood, tempo etc. don't count) that
+     has a full-mix clip stored in this browser (stems and trims are left out). With several, one is picked at
+     random; Another picks a different one. It starts half a second after the selection settles, never on page
+     load or when a run is restored from History, and stops when the mix changes, on Generate, or when another
+     player starts. Browsers may refuse to start sound on their own; then the row waits for a press on ▶. */
+  const heard = { key: '', audio: null, url: '', matches: [], cur: -1, timer: 0, seq: 0 };
+  const genreKey = ids => ids.slice().sort().join('|');
+  function stopHeard(hide) {
+    clearTimeout(heard.timer); heard.seq++;
+    if (heard.audio) { heard.audio.pause(); if (playing === heard.audio) playing = null; heard.audio = null; }
+    if (heard.url) { URL.revokeObjectURL(heard.url); heard.url = ''; }
+    $('heardPlay').textContent = '▶'; $('heardProg').style.width = '0';
+    if (hide) $('heard').hidden = true;
+  }
+  // Called on every render: acts only when the set of genres changed.
+  function mixChanged() {
+    const key = genreKey(S.genres);
+    if (key === heard.key) return;
+    heard.key = key; stopHeard(true);
+    if (!S.autoMatch || !S.genres.length || busy) return;
+    heard.timer = setTimeout(() => playMatch(key, false), 500);
+  }
+  async function matchesFor(key) {
+    let runs = [];
+    try { runs = await Store.allRuns(); } catch (_) { return []; }
+    const out = [];
+    for (const r of runs) if (r.genres && genreKey(r.genres) === key)
+      for (const f of r.files || []) if (f.role === 'mix') out.push({ run: r, file: f });
+    return out;
+  }
+  async function playMatch(key, another) {
+    const seq = ++heard.seq;
+    let ms = await matchesFor(key);
+    if (seq !== heard.seq || key !== heard.key) return;              // the mix changed meanwhile
+    // Pick at random, avoiding the one just heard when there's a choice; skip clips whose audio is gone.
+    const last = another && heard.matches[heard.cur] ? heard.matches[heard.cur].run.id : null;
+    let pool = ms.filter(m => m.run.id !== last); if (!pool.length) pool = ms;
+    let blob = null, pick = null;
+    while (pool.length && !blob) {
+      pick = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+      blob = await Store.getAudio(pick.run.id, pick.file.role).catch(() => null);
+      if (!blob) ms = ms.filter(m => m !== pick);
+    }
+    if (seq !== heard.seq || key !== heard.key) return;
+    if (!blob) { stopHeard(true); return; }
+    const prevSeq = heard.seq;
+    stopHeard(false); heard.seq = prevSeq;                              // stop the old clip but keep this request current
+    heard.matches = ms; heard.cur = ms.indexOf(pick);
+    const r = pick.run, when = new Date(r.timestamp);
+    $('heardWhat').textContent = '· ' + when.toLocaleDateString() + (r.engine === 'ace' ? ' · ACE-Step' : ' · Lyria')
+      + (r.sliders && r.sliders.mood ? ' · ' + r.sliders.mood : '') + (ms.length > 1 ? ` · ${heard.cur + 1} of ${ms.length} matches` : '');
+    $('heardNext').hidden = ms.length < 2;
+    $('heard').hidden = false;
+    heard.url = URL.createObjectURL(blob);
+    const a = heard.audio = new Audio(heard.url);
+    a.addEventListener('timeupdate', () => { if (a.duration) $('heardProg').style.width = (a.currentTime / a.duration * 100) + '%'; });
+    a.addEventListener('play', () => { $('heardPlay').textContent = '❚❚'; $('heardPlay').setAttribute('aria-label', 'Pause the clip from your history'); });
+    a.addEventListener('pause', () => { $('heardPlay').textContent = '▶'; $('heardPlay').setAttribute('aria-label', 'Play the clip from your history'); });
+    a.addEventListener('ended', () => { $('heardProg').style.width = '100%'; });
+    startHeard();
+  }
+  function startHeard() {
+    const a = heard.audio; if (!a) return;
+    stopLoop(); if (playing && playing !== a) playing.pause();
+    playing = a;
+    a.play().catch(() => { $('heardWhat').textContent += ' · press ▶ to listen'; });   // autoplay refused by the browser
+  }
 
   function renderChips() {
     const pos = {}; S.genres.forEach((id, i) => pos[id] = i + 1);
@@ -620,6 +691,11 @@
 
     // history
     $('starOnly').onchange = renderHistory;
+    // "Heard before" controls
+    $('autoMatch').onchange = e => { S.autoMatch = e.target.checked; if (!S.autoMatch) stopHeard(true); saveUI(); };
+    $('heardPlay').onclick = () => { const a = heard.audio; if (!a) return; if (a.paused) { if (a.ended) a.currentTime = 0; startHeard(); } else a.pause(); };
+    $('heardNext').onclick = () => playMatch(heard.key, true);
+    $('heardStop').onclick = () => stopHeard(true);
     $('histExport').onclick = async () => downloadBlob(new Blob([await Store.exportJSON()], { type: 'application/json' }), 'history.json');
     $('histImport').onchange = async e => {
       const f = e.target.files[0]; e.target.value = '';
@@ -715,6 +791,7 @@
       files: [], refusals: [], modelText: '', estCostUsd: +cost.toFixed(2), spentUsd: 0, rating: 0, starred: false, notes: ''
     };
     currentRunId = id;
+    stopHeard(true);                                                  // a new song is on its way
     setBusy(true); abortCtl = new AbortController();
     const out = startResult(run, false);
     try {
@@ -1227,6 +1304,7 @@
   function restoreRun(r) {
     if (!r) return;
     S.genres = (r.genres || []).filter(id => IDX.byId[id]);
+    stopHeard(true); heard.key = genreKey(S.genres);                 // a run picked on purpose: no random "Heard before" clip
     const sl = r.sliders || {};
     if (Number.isFinite(sl.tempo)) S.tempo = sl.tempo;
     if (Number.isFinite(sl.energy)) S.energy = sl.energy;
@@ -1299,7 +1377,9 @@
     similar: ['Songs like this mix', 'Finds released songs that sound like your blend, from two sources. ListenBrainz lists songs tagged with all your genres by the MusicBrainz community (no key needed; the tag may be on the song, its album or its artist). Gemini (with your key, one small text request, not Lyria) names a few real songs that already mix these genres, and MusicAtlas finds songs that sound near each of them. Songs found by both sources, or near more than one seed, come first. Similarity is loose, so treat them as nearby, not exact. Preview loads Spotify’s player (a 30-second clip, or the whole song if you’re signed in to Spotify in this browser), or YouTube’s when there’s no Spotify link; nothing loads until you click. Seed songs MusicAtlas hasn’t analysed yet may need a minute; try again. Blueprint opens GP Blueprint with that song (and its YouTube link) filled in, so you can build a Suno and Mozart AI kit from a real recording of your blend; nothing runs until you press Generate there.'],
     generate: ['Generate and cost', 'Sends the prompt to the chosen engine. With Lyria the estimate shows the cost before you click, and what your balance would be afterwards. With ACE-Step there is no per-clip charge and your Lyria balance is left alone; RunPod bills the pod by the hour. Requests run one at a time; Cancel stops the rest.'],
     history: ['History', 'Every run you generate, newest first. Click one to restore its genres, settings, key and seed. ☆ stars a run, the 1–5 stars rate it, and the notes box is for your comments.'],
-    starOnly: ['★ only', 'Show only runs you’ve starred.'],
+    autoMatch: ['Auto-play matches', 'When the genres in your mix match a run you’ve already made (same genres, any order), play one of its saved clips straight away. With several matching runs it picks one at random. Only clips stored in this browser count; stems and trims are left out. Untick to turn it off.'],
+    heard: ['Heard before', 'A clip you already made with exactly these genres, playing from your history. Another plays a different matching clip, picked at random; Stop closes it. It stops by itself when you change the mix or press Generate. Some browsers won’t start sound by themselves; then press ▶.'],
+    starOnly: ['★ only','Show only runs you’ve starred.'],
     exportImport: ['Export and import', 'Export saves your history (settings, prompts, ratings, notes) as history.json. Import merges one back in. Audio isn’t included; it stays in the browser that made it.'],
     trim: ['Trim', 'Drag across the waveform to pick a region; it snaps to bars or beats at the run’s tempo. Loop region plays it on repeat; Save trimmed WAV adds the cut to this run. Free, as it all happens in your browser.']
   };

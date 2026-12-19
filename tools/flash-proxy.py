@@ -58,6 +58,21 @@ def route_ok(method, path):
     return any(m == method and p.match(path) for m, p in ROUTES)
 
 
+def flash_state():
+    """ready, warming, failed or down: whether Flash itself answers, for the keyless /healthz. Nothing else is shared."""
+    conn = http.client.HTTPConnection(UPSTREAM.hostname, UPSTREAM.port or 80, timeout=4)
+    try:
+        conn.request("GET", "/api/info", headers={"Host": "127.0.0.1:%d" % (UPSTREAM.port or 80)})
+        up = conn.getresponse()
+        info = json.loads(up.read(256 * 1024)) if up.status == 200 else None
+        state = info.get("readiness") if isinstance(info, dict) else None
+        return state if state in ("ready", "warming", "failed") else "down"
+    except (OSError, ValueError, http.client.HTTPException):
+        return "down"
+    finally:
+        conn.close()
+
+
 def origin_ok(origin):
     return origin.rstrip("/") in ALLOWED or bool(LOCAL_ORIGIN.match(origin))
 
@@ -94,8 +109,8 @@ class Proxy(BaseHTTPRequestHandler):
             self.reply(403, {"detail": "This website may not use this Flash proxy."})
             return None
         path = urlsplit(self.path).path
-        if path == "/healthz":                            # lets you check the proxy is up, without the key
-            self.reply(200, {"ok": True})
+        if path == "/healthz" and self.command == "GET":  # no key needed: is the proxy up, and is Flash ready?
+            self.reply(200, {"ok": True, "flash": flash_state()})
             return None
         auth = self.headers.get("Authorization", "")
         given = auth[7:] if auth.startswith("Bearer ") else ""

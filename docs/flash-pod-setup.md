@@ -14,7 +14,7 @@ Run everything below in a terminal on the pod (RunPod: your pod → **Connect** 
 - **GPU memory.** Flash needs roughly 9–20 GB depending on settings.
   - Next to ACE-Step on the same pod, a **48 GB** card (A6000, L40S, A100) has room for both.
   - On a **24 GB** card (RTX 4090, A5000), use one engine at a time: stop ACE-Step's API server while you use Flash, or give Flash its own pod.
-- **Disk.** About 13 GB for Flash's models, plus room for songs. Put them on the `/workspace` volume, which survives pod restarts; the rest of the container doesn't.
+- **Disk.** About 10 GB for Flash's models, plus room for songs. Put them on the `/workspace` volume, which survives pod restarts; the rest of the container doesn't.
   - Check what's free first: `df -h /workspace` and `du -sh /workspace/* | sort -h`. Plan on **about 20 GB free** (models, the program, and room for songs).
   - If it's short, grow the network volume in RunPod (**Storage → your volume → Edit**). Volumes can grow but never shrink, and you pay per GB per month.
 - **Port.** ACE-Step's API already uses port 8001 on the pod, so the proxy uses **8002**.
@@ -35,7 +35,13 @@ curl -fsSL https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/latest/downl
 export PATH=/workspace/acemusic/bin:$PATH
 ```
 
-If the installer prepares its Python environment outside `/workspace`, you may need to run the install line again after a pod reset. The models in step 3 stay on `/workspace`, so they aren't downloaded again.
+The installer puts its Python environment (about 9 GB) **and downloads the models (about 10 GB) into `/root/.local/share/acemusic`**, on the container disk, which a pod reset wipes. Move the models onto the volume and leave a link behind:
+
+```bash
+mv /root/.local/share/acemusic/models /workspace/acemusic/models && ln -s /workspace/acemusic/models /root/.local/share/acemusic/models
+```
+
+After a pod reset, `acemusic setup` rebuilds the Python environment; the models on `/workspace` aren't downloaded again.
 
 ## 3. Start Flash
 
@@ -43,8 +49,14 @@ If the installer prepares its Python environment outside `/workspace`, you may n
 acemusic service start --models /workspace/acemusic/models --out /workspace/acemusic/songs
 ```
 
-- **The first start downloads the models** (about 13 GB) and can take a while.
-- **Sharing a 24 GB card with a running ACE-Step:** try `ACEMUSIC_LOW_VRAM=1` in front of that command, or stop ACE-Step first.
+- **The first start compiles the language model for your GPU**, which takes about 5–20 minutes; later starts take one to two minutes.
+- **Next to a running ACE-Step**, the default start fails: Flash's language model asks for 60% of the card. Start ACE-Step first, then Flash with a smaller share:
+
+  ```bash
+  ACEMUSIC_LOW_VRAM=1 acemusic service start --gpu-memory-utilization 0.3 --models /workspace/acemusic/models --out /workspace/acemusic/songs
+  ```
+
+  On a 32 GB RTX PRO 4500 this fits: ACE-Step (xl-turbo) about 14 GB, Flash about 10.6 GB, 24.7 GB used in all.
 
 Check that it answers on the pod:
 
@@ -69,6 +81,8 @@ Start it in the background:
 ```bash
 FLASH_PROXY_KEY="$(cat /workspace/.flash_proxy_key)" nohup python3 /workspace/flash-proxy.py > /workspace/flash-proxy.log 2>&1 &
 ```
+
+On a RunPod network volume `chmod 600` may not stick (the file can still show `666`); the pod has a single user, so this matters only if others can open your pod.
 
 Show the key, so you can paste it into Randomash in step 6:
 
@@ -96,11 +110,18 @@ curl -s https://<pod-id>-8002.proxy.runpod.net/api/info -H 'Authorization: Beare
 
 ## After a pod restart
 
-Run steps 3 and 4 again; the key file is kept. Or add these lines to your pod's start script:
+Run steps 3 and 4 again; the key file is kept. Or save these lines as `/workspace/start_flash.sh` and call it from your pod's start script (`nohup bash /workspace/start_flash.sh > /workspace/flash_boot.log 2>&1 &`):
 
 ```bash
-export PATH=/workspace/acemusic/bin:$PATH
-acemusic service start --models /workspace/acemusic/models --out /workspace/acemusic/songs
+#!/bin/bash
+B=/workspace/acemusic/bin/acemusic
+[ -d /root/.local/share/acemusic/runtime ] || "$B" setup -q
+mkdir -p /root/.local/share/acemusic
+[ -e /root/.local/share/acemusic/models ] || ln -s /workspace/acemusic/models /root/.local/share/acemusic/models
+# Wait (up to 10 min) for ACE-Step, so Flash sizes itself to the GPU memory left.
+for i in $(seq 120); do curl -s -m 2 http://localhost:8000/health >/dev/null && break; sleep 5; done
+ACEMUSIC_LOW_VRAM=1 "$B" service start --gpu-memory-utilization 0.3 \
+  --models /workspace/acemusic/models --out /workspace/acemusic/songs
 FLASH_PROXY_KEY="$(cat /workspace/.flash_proxy_key)" nohup python3 /workspace/flash-proxy.py > /workspace/flash-proxy.log 2>&1 &
 ```
 
@@ -109,6 +130,7 @@ FLASH_PROXY_KEY="$(cat /workspace/.flash_proxy_key)" nohup python3 /workspace/fl
 | You see | What it means |
 | --- | --- |
 | "The Flash proxy refused the key" (401) | The key in Randomash doesn't match `/workspace/.flash_proxy_key` |
+| Check Flash says "warming up" or "models failed to load" | Flash is still compiling, or ran out of GPU memory; see `/root/.config/acemusic/service.log` and step 3 |
 | "Flash isn't running on this pod" (502) | The proxy is up but Flash's service isn't; run step 3 |
 | A web page instead of a reply, or "isn't answering" | The pod is stopped, or the proxy isn't running; run step 4 |
 | "This website may not use this Flash proxy" (403) | The page isn't Randomash's site or `localhost`. To allow another site, start the proxy with `FLASH_ALLOWED_ORIGINS=https://that.site` |

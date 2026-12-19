@@ -70,7 +70,7 @@ ACE Music v1 Flash is the third engine. It runs on your own RunPod pod, so there
 
 1. Start the pod, Flash's service and the proxy (port 8002).
 2. Under **API keys & settings → Flash (ACE Music v1)**, enter the **Flash address**, like `https://<pod-id>-8002.proxy.runpod.net` (or `http://localhost:8002` for a pod on your own computer), and the **Flash key**. Tick **Remember on this device** to keep the key in this browser. Only RunPod proxy addresses and localhost are accepted.
-3. Press **Check Flash** to see that it is online.
+3. Press **Check Flash** to see that it is online. It shows whether Flash is ready, still warming up (the first start after installing can take up to 20 minutes) or failed to load its models.
 4. Choose **Flash · your pod** in the **Engine** switch above Generate.
 
 - **Duration** is a slider from 10 seconds to 10 minutes (the Lyria Length control is hidden). The page renders the whole song, then plays it.

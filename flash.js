@@ -135,6 +135,18 @@
   // Whatever the service says about itself, read loosely.
   function summarize(info) {
     if (!info || typeof info !== 'object' || Array.isArray(info)) return 'online';
+    // Real ACE Music v1 Flash reply (checked on the pod): readiness ready|warming|failed,
+    // flash_precision, lm_backend, audio_backend, busy, queued[], running[].
+    if (typeof info.readiness === 'string') {
+      const ready = { ready: 'ready', warming: 'warming up (first start can take 20 min)', failed: 'models failed to load' }[info.readiness] || info.readiness;
+      const bits = [ready.slice(0, 60)];
+      for (const k of ['flash_precision', 'lm_backend', 'audio_backend'])
+        if (typeof info[k] === 'string' && info[k]) bits.push(info[k].slice(0, 20));
+      if (info.busy === true) bits.push('busy');
+      const q = Array.isArray(info.queued) ? info.queued.length : 0;
+      if (q) bits.push(q + ' queued');
+      return bits.join(' · ');
+    }
     const bits = [];
     for (const k of ['name', 'service', 'model', 'model_name', 'version', 'lm_model', 'dit_model']) {
       const v = info[k];

@@ -33,6 +33,8 @@
 
   function randSeed() { return Math.floor(Math.random() * 2147483647); }
   const LEN = () => Lyria.lengthOf(S.length);
+  // Lyria 4 (Interactions API): stems are "isolate" edits of the mix, so they line up with it.
+  const isL4 = () => !isAce() && !isFlash() && LEN().api === 'interactions';
   const unitCost = () => LEN().costUsd;
   // State as the prompt template sees it: adds the length wording for the chosen option.
   const isAce = () => S.engine === 'ace';
@@ -297,7 +299,7 @@
     badge.hidden = false;
     badge.textContent = left > 0 ? `≈ ${money(left)} left` : `≈ ${money(left)} · top up`;
     badge.className = 'bal' + (left <= 0 ? ' out' : left < unit * 10 ? ' low' : '');
-    const what = S.length === 'full' ? 'song' : 'clip';
+    const what = S.length !== 'clip' ? 'song' : 'clip';
     badge.setAttribute('aria-label', `Estimated prepay balance ${money(left)}, about ${clips} ${what}s. Click to update.`);
     const when = new Date(b.setAt);
     $('balState').textContent = `Set to ${money(b.amount)} on ${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. `
@@ -487,7 +489,9 @@
     $('flashDurV').textContent = clock(S.flashSeconds);
     $('flashDur').setAttribute('aria-valuetext', clock(S.flashSeconds));
     $('promptLbl').textContent = ace ? 'ACE-Step tags' : flash ? 'Flash description' : 'Lyria prompt';
-    $('lengthNote').textContent = S.length === 'full'
+    $('lengthNote').textContent = S.length === 'song4'
+      ? 'Lyria 4: $0.10 a song, up to 5 minutes (the prompt asks for about 3), a few minutes to make. No seed. With Stems, the parts are cut from the mix by Lyria 4 itself, so they line up with it ($0.10 each).'
+      : S.length === 'full'
       ? 'Full songs cost twice as much and take longer to generate. There is no exact-length setting; the model decides, typically 2–3 minutes.'
       : 'Clips are always 30 seconds. Use Trim on a result to cut a shorter loop (the full clip is still billed).';
   }
@@ -523,7 +527,7 @@
 
   function plannedCalls() {
     if (!S.stems || S.split) return 1;
-    return Mix.rolesFor(ps()).length;
+    return Mix.rolesFor(ps()).length + (isL4() ? 1 : 0);   // Lyria 4: the mix, then one isolate edit per part
   }
   /* Enable Generate unless a run is going or there is nothing to send, and say why when it's off for a reason
      the person can fix (a run in progress already shows its own status and a Cancel button). */
@@ -544,7 +548,7 @@
       $('simGo').disabled = !!simCtl || !S.genres.length;
       return;
     }
-    const n = plannedCalls(), usd = n * unitCost(), what = S.length === 'full' ? 'song' : 'clip';
+    const n = plannedCalls(), usd = n * unitCost(), what = S.length !== 'clip' ? 'song' : 'clip';
     $('cost').textContent = S.dry
       ? `Dry run: no API call. A live run would be ${n} ${what}${n > 1 ? 's' : ''}, about $${usd.toFixed(2)}.`
       : `Estimated cost: about $${usd.toFixed(2)} (${n} ${what}${n > 1 ? 's' : ''} × $${unitCost().toFixed(2)})`
@@ -813,6 +817,9 @@
     // Flash: only the full mix and the vocals-only part get the lyrics; instrument parts are instrumental.
     const words = isFlash() && vocalsOn() ? flashWords() : '';
     if (!S.stems || S.split) return [{ role: 'mix', label: 'Full mix', prompt, lyrics: words }];
+    // Lyria 4: make the mix once, then isolate each part from it (edits chained to the mix, so they line up).
+    if (isL4()) return [{ role: 'mix', label: 'Full mix', prompt, lyrics: '' }]
+      .concat(Mix.rolesFor(ps()).map(r => ({ role: r.id, label: r.label, lyrics: '', prompt: Lyria.ISOLATE[r.id], fromMix: true })));
     return Mix.rolesFor(ps()).map(r => ({
       role: r.id, label: r.label, lyrics: r.id === 'vocals' ? words : '',
       prompt: isAce() ? (S.promptEdited ? Mix.aceRolePrompt(prompt, r) : Mix.aceTags(IDX, S, r))
@@ -881,11 +888,16 @@
     stopHeard(true);                                                  // a new song is on its way
     setBusy(true); abortCtl = new AbortController();
     const out = startResult(run, false);
+    let mixId = null;                                                 // Lyria 4: the mix's interaction, for the stem edits
     try {
       for (let i = 0; i < calls.length; i++) {
         const c = calls[i];
+        if (c.fromMix && !mixId) {                                    // no mix, nothing to isolate from
+          run.refusals.push({ role: c.role, reason: 'NO_MIX', message: 'Skipped: the full mix did not come back, so there was nothing to isolate it from.' });
+          continue;
+        }
         setStatus(ace || flash ? `Generating ${c.label.toLowerCase()} (${i + 1} of ${calls.length}) on your ${flash ? 'Flash' : 'ACE-Step'} pod…`
-          : `Generating ${c.label.toLowerCase()} (${i + 1} of ${calls.length}) · est. $${unit.toFixed(2)} for this ${length === 'full' ? 'song' : 'clip'}${length === 'full' ? ' (full songs can take a minute or more)' : ''}…`, 'busy');
+          : `Generating ${c.label.toLowerCase()} (${i + 1} of ${calls.length}) · est. $${unit.toFixed(2)} for this ${length !== 'clip' ? 'song' : 'clip'}${length === 'full' ? ' (full songs can take a minute or more)' : length === 'song4' ? ' (Lyria 4 takes a few minutes)' : ''}…`, 'busy');
         const tag = ace || flash ? `${c.label} (${i + 1} of ${calls.length}): ` : '';
         try {
           const r = flash
@@ -894,18 +906,21 @@
             // The toggle goes right before each song (stems are separate songs); runs are one at a time, so no
             // other toggle is sent until this song has finished.
             ? await Ace.generate({ base: aceCfg.url, key: aceKeyVal, body: aceBody(sendPrompt(c.prompt, lora.on)), lora: lora.apply, signal: abortCtl.signal, onStatus: t => setStatus(tag + t, 'busy') })
-            : await Lyria.generate({ key: apiKey, prompt: c.prompt, seed: S.seed, length, signal: abortCtl.signal, onStatus: t => setStatus(t, 'busy') });
+            : await Lyria.generate({ key: apiKey, prompt: c.prompt, seed: S.seed, length, previousId: c.fromMix ? mixId : undefined, signal: abortCtl.signal, onStatus: t => setStatus(t, 'busy') });
+          if (r.id) { if (c.role === 'mix') mixId = r.id; (run.lyriaIds = run.lyriaIds || {})[c.role] = r.id; }   // Google keeps them 55 days
           // A returned Lyria clip is billed; refusals and errors are assumed not to be. ACE-Step and Flash never touch the balance.
           if (!ace && !flash) { run.spentUsd = Math.round((run.spentUsd + unit) * 10000) / 10000; balSpend(unit); }
           run.model = r.model;
           if (!r.seedSent) run.seedSent = false;
+          if (r.model === 'lyria-4') run.seedSent = false;          // Lyria 4 has no seed
           if (r.text && !run.modelText.split('\n').includes(r.text)) run.modelText = (run.modelText ? run.modelText + '\n' : '') + r.text;
           await addFile(run, c, new Blob([r.bytes], { type: r.mime }), r.mime, out);
         } catch (e) {
           if (e.refused) {
             run.refusals.push({ role: c.role, reason: e.reason || '', message: e.message });
             let message = e.message;
-            if (i < calls.length - 1) message += '\nContinuing with the remaining parts.';
+            if (c.role === 'mix' && calls.some(x => x.fromMix)) message += '\nThe parts are isolated from the mix, so they are skipped too.';
+            else if (i < calls.length - 1) message += '\nContinuing with the remaining parts.';
             else if (e.reason !== 'RECITATION') message += '\nEdit the prompt and try again.';
             showRefusal(`${c.label}: refused`, message);
             if (calls.length === 1) break;
@@ -917,7 +932,7 @@
       if (mode === 'mix+split' && run.files.length) await splitRun(run, out);
       if (run.files.length) {
         await Store.putRun(run);
-        setStatus(`Done: ${run.files.length} file${run.files.length > 1 ? 's' : ''} saved${Store.folderName() ? ' to ' + Store.folderName() + '/output/' + id : ' in this browser'}.` + (run.seedSent ? '' : ' Note: the model did not accept a seed, so this run cannot be reproduced exactly.'));
+        setStatus(`Done: ${run.files.length} file${run.files.length > 1 ? 's' : ''} saved${Store.folderName() ? ' to ' + Store.folderName() + '/output/' + id : ' in this browser'}.` + (run.seedSent ? '' : run.model === 'lyria-4' ? ' Lyria 4 has no seed, so this run cannot be reproduced exactly.' : ' Note: the model did not accept a seed, so this run cannot be reproduced exactly.'));
       } else {
         out.card.hidden = true;
         setStatus(run.refusals.length ? 'Nothing generated.' : '', run.refusals.length ? 'err' : '');
@@ -960,6 +975,17 @@
         + '<p class="hint">Then the page asks <code>/api/sessions/{id}/events</code> every second or two until the song is complete, and downloads it from <code>/api/sessions/{id}/mp3</code>.</p>'
         + (mode === 'mix+split' ? '<p class="hint">Then the mix would be split into drums, bass and other by gp-master in this browser.</p>' : '');
       setStatus('Dry run: request shown below. Turn off Dry run to call your Flash pod.');
+      console.info('[Randomash dry run]', calls);
+      return;
+    }
+    if (isL4()) {
+      $('result').innerHTML = calls.map(c => `
+      <div><b>${esc(c.label)}</b>
+      <pre class="reqbox">${esc(`POST ${Lyria.LYRIA.API}interactions\nx-goog-api-key: ••••\nApi-Revision: ${Lyria.LYRIA.API_REVISION}\n\n${JSON.stringify(Lyria.requestBody4(c.prompt, c.fromMix ? '<the full mix’s interaction id>' : undefined), null, 2)}`)}</pre></div>`).join('')
+        + '<p class="hint">Each request answers at once with an interaction id; the page then asks <code>GET interactions/{id}</code> every 5 seconds until the song is ready.'
+        + (calls.some(c => c.fromMix) ? ' Each part is an edit of the full mix (<code>previous_interaction_id</code>), so it lines up with it.' : '') + '</p>'
+        + (mode === 'mix+split' ? '<p class="hint">Then the mix would be split into drums, bass and other by gp-master in this browser.</p>' : '');
+      setStatus('Dry run: request shown below. Turn off Dry run to call Lyria 4.');
       console.info('[Randomash dry run]', calls);
       return;
     }
@@ -1356,7 +1382,7 @@
           <button type="button" class="star${r.starred ? ' on' : ''}" data-act="star" aria-pressed="${!!r.starred}" aria-label="Star">${r.starred ? '★' : '☆'}</button>
           <button type="button" class="main" data-act="restore" title="Restore these genres and settings">
             <span class="gn">${esc((r.genreNames || r.genres || []).join(' + '))}</span>
-            <span class="meta">${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${esc(sl.mood || '')} · ${sl.tempo || '?'} BPM${(() => { const k = Mix.keyLabel(sl.key, sl.root, sl.mode); return k ? ' · ' + esc(k) : ''; })()} · ${r.engine === 'flash' ? 'Flash · ' + clock(r.durationSec || 0) + (r.vocals ? ' · vocals' : '') : r.engine === 'ace' ? 'ACE-Step · ' + clock(r.durationSec || 0) + (r.lora && r.lora.on ? ' · LoRA ' + esc(r.lora.name) + ' ' + (+r.lora.scale).toFixed(2) : '') :(r.length === 'full' ? 'song' : 'clip') + (r.vocals ? ' · vocals' : '')} ·${esc(r.mode || 'mix')} · seed ${r.seed}${r.seedSent === false ? ' (not sent)' : ''}</span>
+            <span class="meta">${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${esc(sl.mood || '')} · ${sl.tempo || '?'} BPM${(() => { const k = Mix.keyLabel(sl.key, sl.root, sl.mode); return k ? ' · ' + esc(k) : ''; })()} · ${r.engine === 'flash' ? 'Flash · ' + clock(r.durationSec || 0) + (r.vocals ? ' · vocals' : '') : r.engine === 'ace' ? 'ACE-Step · ' + clock(r.durationSec || 0) + (r.lora && r.lora.on ? ' · LoRA ' + esc(r.lora.name) + ' ' + (+r.lora.scale).toFixed(2) : '') :(r.length === 'song4' ? 'Lyria 4 song' : r.length === 'full' ? 'song' : 'clip') + (r.vocals ? ' · vocals' : '')} ·${esc(r.mode || 'mix')} · seed ${r.seed}${r.seedSent === false ? ' (not sent)' : ''}</span>
           </button>
         </div>
         <div class="row" style="margin-top:4px">
@@ -1483,7 +1509,7 @@
     aceSteps: ['Steps','How many refinement steps the pod runs. Leave it blank for the usual value: 8 for turbo models, 50 for others. With Pod default, Randomash asks the pod which model that is when the page opens, so blank means 8 on an xl-turbo pod; the box shows what it will send. More steps take longer.'],
     aceCors: ['Allow this website on the pod', 'Browsers only let a website talk to the pod if the pod allows it. ACE-Step allows localhost out of the box, so Randomash on localhost just works. For the online version, run the command shown on the pod to add this site, then restart the ACE-Step API server. Redo it if the pod’s code is replaced.'],
     vocals: ['Vocals (Lyria)', 'Lyria and Flash; ACE-Step makes instrumentals. Off: the prompt says “instrumental”. On: the primary genre picks the vocal style, e.g. “with deep guttural growled vocals” for death metal or “with rhythmic rapped vocals” for boom bap; hover a genre to see its style. Lyria writes its own lyrics, in English; any lyrics it returns appear as the Model note. Flash sings only the lyrics you write in the box that appears; with no lyrics it makes an instrumental. Don’t ask for a real singer’s voice. With Stems, vocals become a fifth part.'],
-    stems: ['Stems', 'Makes separate generations for drums, bass, chords and pads, and melody (plus a vocals part with Lyria, or with Flash when you wrote lyrics, when Vocals is on), all with the same tempo, key and seed. Four or five times the cost with Lyria, four or five pod runs with ACE-Step or Flash, and as separate takes they may not line up perfectly.'],
+    stems: ['Stems', 'Makes separate generations for drums, bass, chords and pads, and melody (plus a vocals part with Lyria, or with Flash when you wrote lyrics, when Vocals is on), all with the same tempo, key and seed. Four or five times the cost with Lyria, four or five pod runs with ACE-Step or Flash, and as separate takes they may not line up perfectly. With Lyria 4 song it works differently: Lyria 4 makes the full mix, then isolates each part from that same mix, so the parts line up with it and with each other ($0.10 for the mix plus $0.10 per part).'],
     split: ['gp-master splitter', 'Generates one mix (with Lyria, ACE-Step or Flash), then separates drums, bass and “other” in your browser with gp-master, plus vocals when Vocals is on (Lyria, or Flash with lyrics). Costs one generation and the parts line up exactly. Downloads about 60 MB of models the first time (about 125 MB with vocals).'],
     songspec: ['Song spec (loop)', 'Downloads <genres>-loop.songspec.md, a GP Song Tools song spec for a Suno loop (request: sound, loop: true, instrumental: true) with this tempo and, for a major or minor key, the key. Its Sound section is the prompt above with the vocals and the Lyria length wording taken out, up to 500 characters; Notes lists the genres and settings. Open it in Spec to Suno, or give it to Claude. Free: made in your browser, nothing is sent.'],
     similar: ['Songs like this mix', 'Finds released songs that sound like your blend, from two sources. ListenBrainz lists songs tagged with all your genres by the MusicBrainz community (no key needed; the tag may be on the song, its album or its artist). Gemini (with your key, one small text request, not Lyria) names a few real songs that already mix these genres, and MusicAtlas finds songs that sound near each of them. Songs found by both sources, or near more than one seed, come first. Similarity is loose, so treat them as nearby, not exact. Preview loads Spotify’s player (a 30-second clip, or the whole song if you’re signed in to Spotify in this browser), or YouTube’s when there’s no Spotify link; nothing loads until you click. Seed songs MusicAtlas hasn’t analysed yet may need a minute; try again. Blueprint opens GP Blueprint with that song (and its YouTube link) filled in, so you can build a Suno and Mozart AI kit from a real recording of your blend; nothing runs until you press Generate there.'],

@@ -11,14 +11,23 @@
     LENGTHS: {
       clip: { label: 'Clip', detail: '30 seconds', ids: ['lyria-3-clip-preview'], costUsd: 0.04, promptLength: '30 seconds' },
       full: { label: 'Full song', detail: 'about 2–3 minutes', ids: ['lyria-3.5', 'lyria-3-pro-preview'], costUsd: 0.08,
-              promptLength: 'full-length song with a clear intro and ending' }
+              promptLength: 'full-length song with a clear intro and ending' },
+      /* Lyria 4 (Interactions API, background mode): about 45 s to 5 min, no seed. Stems are edits of the mix
+         ("isolate only the drums"), so they come from the same recording and line up. Docs read 2026-12-19. */
+      song4: { label: 'Lyria 4 song', detail: 'up to 5 minutes', ids: ['lyria-4'], costUsd: 0.10, api: 'interactions',
+               promptLength: 'full-length song of about 3 minutes with a clear intro and ending' }
     },
     DEFAULT_LENGTH: 'clip',
     API: 'https://generativelanguage.googleapis.com/v1beta/',
     MAX_RETRIES: 3,                         // retries after the first try, for transient errors only
     BACKOFF_MS: 1500,                       // 1.5 s, 3 s, 6 s (+ jitter)
     TIMEOUT_MS: 180000,
-    SEND_SEED: true                         // dropped automatically if the API rejects the seed field
+    SEND_SEED: true,                        // dropped automatically if the API rejects the seed field
+    // Lyria 4: POST /interactions starts a song (never retried: each one is billed), GET polls it.
+    API_REVISION: '2026-05-20',
+    MIME4: 'audio/mp3',                     // the live API refuses 'audio/mpeg' (seen 2026-12-19), whatever the docs show
+    POLL_MS: 5000,
+    MAX_WAIT_MS: 15 * 60 * 1000
   };
 
   class LyriaError extends Error {
@@ -89,6 +98,7 @@
   async function generate(opts) {
     if (!opts.key) throw new LyriaError('Add your Gemini API key first.');
     const L = lengthOf(opts.length);
+    if (L.api === 'interactions') return generate4(opts);
     let withSeed = LYRIA.SEND_SEED, attempt = 0, model = modelFor(opts.length);
     const say = opts.onStatus || (() => {});
     for (;;) {
@@ -153,7 +163,100 @@
 
   const extFor = mime => /wav/i.test(mime) ? 'wav' : /ogg|opus/i.test(mime) ? 'ogg' : /flac/i.test(mime) ? 'flac' : /aac|mp4|m4a/i.test(mime) ? 'm4a' : 'mp3';
 
-  const api = { LYRIA, LyriaError, generate, requestBody, parseResponse, extFor, lengthOf, modelFor };
+  /* ---------- Lyria 4 ---------- */
+  // The whitelisted body for POST /interactions. previousId chains an edit (an isolated stem) to an earlier song.
+  function requestBody4(prompt, previousId) {
+    const body = { model: 'lyria-4', input: String(prompt || ''), background: true, response_format: { type: 'audio', mime_type: LYRIA.MIME4 } };
+    if (previousId) body.previous_interaction_id = String(previousId);
+    return body;
+  }
+  // Status, errors, text (song plan, lyrics) and the audio of an interaction.
+  function parseInteraction(j) {
+    const out = { status: typeof j.status === 'string' ? j.status : 'in_progress', error: '', code: '', text: [], audio: null };
+    const errs = Array.isArray(j.errors) ? j.errors : j.error ? [j.error] : [];
+    if (errs.length) { out.code = String(errs[0].code || ''); out.error = errs.map(e => [e.code, e.message].filter(Boolean).join(': ')).join('; ').slice(0, 500); }
+    const blocks = [];
+    (Array.isArray(j.steps) ? j.steps : []).forEach(st => { if (st && (st.type === 'model_output' || !st.type) && Array.isArray(st.content)) blocks.push(...st.content); });
+    if (Array.isArray(j.outputs)) blocks.push(...j.outputs);
+    for (const b of blocks) {
+      if (!b || typeof b !== 'object') continue;
+      if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) out.text.push(b.text.trim());
+      if (b.type === 'audio' && typeof b.data === 'string' && b.data)
+        out.audio = { b64: b.data, mime: !b.mime_type || /^audio\/(mp3|mpeg)$/i.test(b.mime_type) ? 'audio/mpeg' : b.mime_type };
+    }
+    return out;
+  }
+  const BLOCK_CODES = new Set(['prohibited_content', 'recitation', 'safety', 'blocklist', 'content_blocked']);
+  /* Generate one Lyria 4 song, or an edit of one (opts.previousId). The start request is sent once; polls retry.
+     opts: { key, prompt, previousId, signal, onStatus(text) }. Returns { bytes, mime, text, id, seedSent: false, model }. */
+  async function generate4(opts) {
+    if (!opts.key) throw new LyriaError('Add your Gemini API key first.');
+    const say = opts.onStatus || (() => {});
+    const headers = { 'Content-Type': 'application/json', 'x-goog-api-key': opts.key, 'Api-Revision': LYRIA.API_REVISION };
+    let res, data;
+    try {
+      res = await fetch(LYRIA.API + 'interactions', { method: 'POST', signal: opts.signal, headers, body: JSON.stringify(requestBody4(opts.prompt, opts.previousId)) });
+      data = await res.json().catch(() => ({}));
+    } catch (e) {
+      if (opts.signal && opts.signal.aborted) throw new LyriaError('Cancelled.');
+      // Not retried: if the request did reach Google, a second one would make (and bill) a second song.
+      throw new LyriaError('Network error while starting the Lyria 4 song: ' + (e.message || e) + '. It was not retried, so check History in Google AI Studio before trying again.');
+    }
+    if (!res.ok) {
+      const e = data && data.error, code = e && typeof e.code === 'string' ? e.code : '', msg = apiMessage(res.status, data);
+      if (BLOCK_CODES.has(code) || /safety|policy|prohibit|blocked/i.test(msg)) throw new LyriaError(code === 'recitation' ? refusalText('RECITATION') : msg, { refused: true, reason: code || 'POLICY' });
+      if ((res.status === 402 || res.status === 429) && /prepay|credits are depleted|billing/i.test(msg))
+        throw new LyriaError('Your Gemini API prepay balance has run out. Top it up in Google AI Studio under Billing, then try again. (' + msg + ')', { status: res.status, billing: true });
+      if (res.status === 401 || res.status === 403) throw new LyriaError('The API key was not accepted (' + res.status + '): ' + msg);
+      throw new LyriaError(msg + (code ? ' (' + code + ')' : ''), { status: res.status });
+    }
+    const id = data && data.id;
+    if (typeof id !== 'string' || !id) throw new LyriaError('Google did not return an interaction id.');
+    const cancel = () => fetch(LYRIA.API + 'interactions/' + encodeURIComponent(id) + '/cancel', { method: 'POST', headers, body: '{}' }).catch(() => {});
+    const t0 = Date.now();
+    let errs = 0;
+    for (;;) {
+      if (opts.signal && opts.signal.aborted) { await cancel(); throw new LyriaError('Cancelled.'); }
+      if (Date.now() - t0 > LYRIA.MAX_WAIT_MS) { await cancel(); throw new LyriaError('Lyria 4 did not finish within ' + Math.round(LYRIA.MAX_WAIT_MS / 60000) + ' minutes, so it was cancelled.'); }
+      try { await sleepOrAbort(LYRIA.POLL_MS, opts.signal); } catch (_) { await cancel(); throw new LyriaError('Cancelled.'); }
+      let j;
+      try {
+        const r = await fetch(LYRIA.API + 'interactions/' + encodeURIComponent(id), { headers: { 'x-goog-api-key': opts.key, 'Api-Revision': LYRIA.API_REVISION }, signal: opts.signal });
+        j = await r.json().catch(() => null);
+        if (!r.ok || !j) { if (TRANSIENT.has(r.status) && ++errs <= LYRIA.MAX_RETRIES) continue; throw new LyriaError(apiMessage(r.status, j) + ' (while checking the song)', { status: r.status }); }
+      } catch (e) {
+        if (e instanceof LyriaError) throw e;
+        if (opts.signal && opts.signal.aborted) { await cancel(); throw new LyriaError('Cancelled.'); }
+        if (++errs <= LYRIA.MAX_RETRIES) continue;
+        throw new LyriaError('Network error while checking the Lyria 4 song: ' + (e.message || e) + '.');
+      }
+      errs = 0;
+      const q = parseInteraction(j);
+      if (q.status === 'in_progress') { say('Lyria 4 is making it… ' + Math.round((Date.now() - t0) / 1000) + ' s'); continue; }
+      if (q.status === 'cancelled') throw new LyriaError('Cancelled.');
+      if (q.status === 'failed' || !q.audio) {
+        const blocked = BLOCK_CODES.has(q.code) || !q.audio && q.status === 'completed';
+        throw new LyriaError(q.error || (q.status === 'completed' ? 'Lyria 4 finished without audio (a safety filter may have blocked it; blocked requests are not billed).' : 'Lyria 4 reported that the song failed.'), { refused: blocked, reason: q.code || (blocked ? 'NO_AUDIO' : '') });
+      }
+      return { bytes: b64ToBytes(q.audio.b64), mime: q.audio.mime, text: q.text.join('\n\n'), id, seedSent: false, attempts: 1, model: 'lyria-4' };
+    }
+  }
+  function sleepOrAbort(ms, signal) {
+    return new Promise((res, rej) => {
+      const t = setTimeout(res, ms);
+      if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(new Error('aborted')); }, { once: true });
+    });
+  }
+  // Lyria 4 stems: isolate edits of the mix, in the wording of Google's prompt guide ("Isolate only the drum kit and percussion.").
+  const ISOLATE = {
+    drums: 'Isolate only the drum kit and percussion.',
+    bass: 'Isolate only the bass.',
+    chords: 'Isolate only the chords and pads (the harmony instruments), with no drums, no bass, no lead melody and no vocals.',
+    melody: 'Isolate only the lead melody instruments, with no drums, no bass, no chords or pads and no vocals.',
+    vocals: 'Isolate only the vocals.'
+  };
+
+  const api = { LYRIA, LyriaError, generate, generate4, requestBody, requestBody4, parseResponse, parseInteraction, ISOLATE, extFor, lengthOf, modelFor };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Lyria = api;
 })(typeof self !== 'undefined' ? self : this);

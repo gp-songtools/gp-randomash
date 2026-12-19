@@ -2,10 +2,12 @@
 
 All notable changes to Randomash, newest first. The app has no version numbers, so entries are grouped by date.
 
-## 2026-12-19 — Flash engine
+## 2026-12-19 — Flash engine, Lyria 4
 
 ### Added
 
+- **Lyria 4 song** as a third Length choice, next to Clip and Full song: Google's newest music model, up to 5 minutes, $0.10 a song. It has no seed, so runs can't be repeated exactly.
+- **Stems that line up, with Lyria 4.** With Lyria 4 song and Stems ticked, Lyria 4 makes the full mix first, then isolates the drums, bass, chords and pads, melody (and vocals, when ticked) from that same mix. The parts come from one recording, so they line up with the mix and with each other. It costs $0.10 for the mix plus $0.10 per part, shown before you generate. If the mix is refused, the parts are skipped and nothing more is charged.
 - Bands to mash now says Suno refuses some band names (Deftones, Metallica and Daft Punk in a test), so one or two bands work best.
 - **Bands to mash (Suno only)**: type up to four bands, separated by commas, and the Suno loop song spec's description starts with "a mash-up of the styles of …" (or "in the style of …" for one). Suno now accepts band names and leans into their sound. They never go to Lyria, ACE-Step or Flash.
 - **ACE Music v1 Flash as a third engine.** Choose **Flash · your pod** next to Lyria 3 and ACE-Step and Randomash generates on your own RunPod pod, with no per-clip charge. Enter the Flash address and key under **API keys & settings**, then press **Check Flash**. Setup steps are in `docs/flash-pod-setup.md`.

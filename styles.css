@@ -389,3 +389,10 @@ details.cors summary { cursor: pointer; font-weight: 600; }
 .heard-text{flex:1;min-width:160px;display:flex;flex-direction:column;gap:4px;font-size:.85rem}
 .heard-bar{display:block;height:4px;border-radius:2px;background:var(--ln);overflow:hidden}
 .heard-bar span{display:block;height:100%;width:0;background:var(--ac)}
+
+/* Flash engine: lyrics box under Vocals, settings block */
+#flashBlock .lbl { margin-bottom: 4px; }
+#flashDurRow output { min-width: 3.2em; }
+.flash-lyrics { margin: 4px 0 0 26px; }
+.flash-lyrics textarea { width: 100%; max-width: 100%; box-sizing: border-box; min-height: 9em; resize: vertical; }
+@media (max-width: 480px) { .flash-lyrics { margin-left: 0; } }

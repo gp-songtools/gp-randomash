@@ -1,6 +1,6 @@
 # Randomash
 
-A genre blender for Google's **Lyria 3** music model, and for **ACE-Step 1.5** running on your own RunPod pod. Pick genres from a large list, shape them with a few controls, watch the Lyria prompt update live, and generate 30-second clips or full songs. Stems are optional, and results can be trimmed into loops. The app runs entirely in the browser, with no server and no build step, so it can be hosted on GitHub Pages.
+A genre blender for Google's **Lyria 3** music model, and for **ACE-Step 1.5** and **ACE Music v1 Flash** running on your own RunPod pod. Pick genres from a large list, shape them with a few controls, watch the Lyria prompt update live, and generate 30-second clips or full songs. Stems are optional, and results can be trimmed into loops. The app runs entirely in the browser, with no server and no build step, so it can be hosted on GitHub Pages.
 
 ## Setup
 
@@ -64,6 +64,22 @@ Redo it if the pod's code is replaced or the pod is rebuilt. Until then the page
 - The LoRA's name, adapter name, trigger word and folder on the pod live in one place, `ACE.LORAS` at the top of `ace.js`, so more LoRAs can be added later as a picker.
 - Dry run shows the LoRA requests along with the song request. History records whether the LoRA was on and at what strength, and restoring a run sets the switch to match; it reaches the pod on the next Generate.
 
+### Flash (your own pod)
+
+ACE Music v1 Flash is the third engine. It runs on your own RunPod pod, so there is no per-clip charge (RunPod bills the pod by the hour while it runs), and it can sing: give it lyrics and it sets them to music. Randomash talks to a small proxy on the pod that checks a key and forwards to Flash's local service. The setup steps (installing Flash, starting the service and the proxy) are in [docs/flash-pod-setup.md](docs/flash-pod-setup.md). ACE-Step stays available beside it.
+
+1. Start the pod, Flash's service and the proxy (port 8002).
+2. Under **API keys & settings → Flash (ACE Music v1)**, enter the **Flash address**, like `https://<pod-id>-8002.proxy.runpod.net` (or `http://localhost:8002` for a pod on your own computer), and the **Flash key**. Tick **Remember on this device** to keep the key in this browser. Only RunPod proxy addresses and localhost are accepted.
+3. Press **Check Flash** to see that it is online.
+4. Choose **Flash · your pod** in the **Engine** switch above Generate.
+
+- **Duration** is a slider from 10 seconds to 10 minutes (the Lyria Length control is hidden). The page renders the whole song, then plays it.
+- **The description** is the Lyria sentence without the length wording (shown under **Flash description**); tempo, key, duration and seed go in their own fields.
+- **Vocals and lyrics.** Tick **Vocals** and a **Lyrics** box appears. Flash sings only what you write, in any of about 30 languages; use section tags such as `[Verse 1]`, `[Chorus]` or `[Chorus - Full Band]`. With Vocals ticked but no lyrics, the song is an instrumental (a note says so). Description and lyrics together can be at most 4096 characters; a live count is shown and Generate is blocked above the limit.
+- **Stems** work as with the other engines: separate drums, bass, chords and pads, and melody songs (lyrics are never sent with these), plus a vocals-only part with your lyrics when vocals are on. The gp-master splitter option works too.
+- Trim, History, Heard before and Dry run all work; history shows runs as "Flash · 1:30", plus "vocals" when sung, and restoring one brings back the engine, duration, vocals and lyrics.
+- **What is sent where.** The key goes only to the Flash address, in an `Authorization: Bearer` header, and only if the address is a RunPod proxy or localhost. The description, lyrics, duration, seed, BPM and key go to `POST <address>/api/sessions`; the page then asks `GET /api/sessions/{id}/events` every 1.5 seconds and downloads the finished MP3 from `/api/sessions/{id}/mp3`. Cancel asks Flash to stop the song. Nothing goes to Google. The Lyria prepay balance is never charged or checked for Flash runs. Your lyrics are also saved in this browser with your other settings.
+
 ### Dry run (start here)
 
 **Dry run** is on by default. It shows the exact request (endpoint, body, seed) and the cost a live run would incur, and calls nothing. Turn it off in the header when you're ready for real generations. Adding `?dry=1` to the URL forces it on.
@@ -78,7 +94,7 @@ node tools/dry-run.js 5
 
 **Example blend.** Select **Try this blend** to load deep house and neo-soul into the current mix and see the composed Lyria prompt. Loading the blend does not generate audio.
 
-**Header.** It has the app name, the **Dry run** switch, and **API keys & settings**. That button opens the settings panel: the Gemini key field with Show, Forget and Remember, the output-folder chooser, the model IDs with their estimated prices, and the ACE-Step pod block. A small dot on the button means the selected engine has no key yet.
+**Header.** It has the app name, the **Dry run** switch, and **API keys & settings**. That button opens the settings panel: the Gemini key field with Show, Forget and Remember, the output-folder chooser, the model IDs with their estimated prices, the ACE-Step pod block and the Flash block. A small dot on the button means the selected engine has no key yet.
 
 **Field help.** Every field has a small ⓘ next to its label. Hover over it, or tab to it with the keyboard, for a short explanation of what the field does and how it affects the prompt or the cost. On a phone, tap ⓘ to open the explanation and tap again, or anywhere else, to close it.
 
@@ -189,6 +205,7 @@ gp-randomash/
 ├── mix.js            genre index, clash scores, Surprise me, prompt template (browser + Node)
 ├── lyria.js          Lyria/Gemini client: config, retries, refusal handling, response parsing
 ├── ace.js            ACE-Step pod client: config, address check, polling, errors (browser + Node)
+├── flash.js          Flash pod client: config, address check, session polling, errors (browser + Node)
 ├── store.js          IndexedDB history and audio, output folder, history.json import/export
 ├── similar.js        Songs like this mix: Gemini seed songs, MusicAtlas client, merge and preview links (browser + Node)
 ├── split.html        bridge that runs gp-master's splitter, unmodified, from the sibling site
@@ -203,7 +220,7 @@ gp-randomash/
 
 ## Privacy & credits
 
-No server or account of its own. Prompts and settings go only to Google's Gemini API (`generativelanguage.googleapis.com`) under your own key, and only when **Dry run** is off and you press Generate. **Find similar songs** sends your genre names to ListenBrainz (`api.listenbrainz.org`, no key or account), then your genres, mood, tempo and key to Gemini under your key, then the seed songs' artist and title to MusicAtlas through the GP Song Tools relay on Cloudflare Workers (it stores nothing). **Preview** loads Spotify's or YouTube's player only when you click it; Spotify or Google then sees that visit. Song spec downloads are made in the browser and sent nowhere. Clips, history, trims, your key (only if **Remember** is ticked) and your balance estimate stay in this browser; the optional output folder is on your own disk. The gp-master splitter runs on your device and downloads its models from `gp-songtools.github.io` the first time. Fonts load from Google Fonts. Pages load Cloudflare Web Analytics, shared by all GP Song Tools, for anonymous visit counts (no cookies; it never sees your prompts, clips or key).
+No server or account of its own. Prompts and settings go only to Google's Gemini API (`generativelanguage.googleapis.com`) under your own key, and only when **Dry run** is off and you press Generate. **Find similar songs** sends your genre names to ListenBrainz (`api.listenbrainz.org`, no key or account), then your genres, mood, tempo and key to Gemini under your key, then the seed songs' artist and title to MusicAtlas through the GP Song Tools relay on Cloudflare Workers (it stores nothing). **Preview** loads Spotify's or YouTube's player only when you click it; Spotify or Google then sees that visit. Song spec downloads are made in the browser and sent nowhere. With the Flash engine, the description, lyrics and settings go only to your own Flash address (a RunPod proxy or localhost) and the Flash key only as a Bearer header there. Clips, history, trims, your key (only if **Remember** is ticked) and your balance estimate stay in this browser; the optional output folder is on your own disk. The gp-master splitter runs on your device and downloads its models from `gp-songtools.github.io` the first time. Fonts load from Google Fonts. Pages load Cloudflare Web Analytics, shared by all GP Song Tools, for anonymous visit counts (no cookies; it never sees your prompts, clips or key).
 
 Credits: music by Google's **Lyria 3** models via the Gemini API (outputs carry Google's SynthID watermark); similar songs from [MusicAtlas](https://musicatlas.ai/) and genre tags from the [MusicBrainz](https://musicbrainz.org/) community via [ListenBrainz](https://listenbrainz.org/), with previews in Spotify's and YouTube's own players; stem splitting by [GP Mastering](https://gp-songtools.github.io/gp-master/help.html#credits) (MDX-Net models by Kimberley Jensen and KUIELab, distributed by Ultimate Vocal Remover; ONNX Runtime Web); the Instrument Sans font (SIL Open Font License). Details: [Privacy & credits](https://gp-songtools.github.io/toolsmenu/privacy.html). What changed: [CHANGELOG.md](CHANGELOG.md), also shown at `changelog.html`.
 
@@ -215,5 +232,6 @@ gp-master runs its MDX-Net models only in the browser, through Web Workers and o
 
 - Lyria prompts are English only, and outputs carry Google's SynthID watermark.
 - ACE-Step needs your own running pod, and the pod must allow this site (see above). Its tracks are instrumental only.
+- Flash needs your own running pod with the proxy (see above). Its description limit is 4096 characters including lyrics; a song is rendered whole before it plays.
 - Seeds make a recipe repeatable only as far as the model honors them.
 - Separate stem generations are independent clips and may drift in timing or key.

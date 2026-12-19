@@ -203,7 +203,7 @@
      "{mood} {primary} track blended with {secondary} elements, {tempo} BPM, {energy} energy,
       {key feel}, featuring {instruments}, {arrangement}, {voice}, {length}, clean stereo mix."
      {voice} is "instrumental", or the primary genre's vocal style when s.vocals is on.
-     {length} is s.lengthText ("30 seconds" for clips, a full-song phrase for songs).
+     {length} is s.lengthText ("30 seconds" for clips, a full-song phrase for songs); lengthText === null leaves it out (Flash).
      Empty parts are dropped. `role` (a STEM_ROLES entry) swaps the instrument clause. */
   function composePrompt(idx, s, role) {
     const gs = (s.genres || []).map(id => idx.byId[id]).filter(Boolean);
@@ -216,7 +216,7 @@
       keyClause(s.key, s.root, s.mode),
       role ? role.text : 'featuring ' + joinList(instrumentsFor(gs)),
       ARRANGEMENTS[s.arrangement] || '',
-      voiceFor(s, role, gs[0]), s.lengthText || '30 seconds', 'clean stereo mix'];
+      voiceFor(s, role, gs[0]), s.lengthText === null ? '' : s.lengthText || '30 seconds', 'clean stereo mix'];
     return parts.filter(Boolean).join(', ') + '.';
   }
 

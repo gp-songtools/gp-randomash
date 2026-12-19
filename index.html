@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Randomash</title>
-<meta name="description" content="Blend genres, shape a prompt, and generate clips, songs and stems with Google's Lyria 3 (Gemini API) or ACE-Step on your own RunPod pod.">
+<meta name="description" content="Blend genres, shape a prompt, and generate clips, songs and stems with Google's Lyria 3 (Gemini API), or ACE-Step or ACE Music v1 Flash on your own RunPod pod.">
 <link rel="icon" href="dice.svg" type="image/svg+xml">
 <meta name="theme-color" content="#142e2b">
 <link rel="preload" href="fonts/outfit.woff2" as="font" type="font/woff2" crossorigin>
@@ -79,6 +79,22 @@
         <p class="hint">Then restart the ACE-Step API server. Redo this if the pod’s code is replaced or the pod is rebuilt.</p>
       </details>
     </div>
+    <div id="flashBlock">
+      <h2 class="section-title small-title">Flash (ACE Music v1)</h2>
+      <div class="label-line"><label class="lbl" for="flashUrl">Flash address</label> <button type="button" class="info" data-info="flashUrl"></button></div>
+      <input type="text" id="flashUrl" name="flashUrl" autocomplete="off" spellcheck="false" inputmode="url" placeholder="https://&lt;pod-id&gt;-8002.proxy.runpod.net" aria-describedby="flashUrlErr">
+      <p class="hint err" id="flashUrlErr" role="alert" hidden></p>
+      <div class="label-line"><label class="lbl" for="flashKey" style="margin-top:14px">Flash key</label> <button type="button" class="info" data-info="flashKey"></button></div>
+      <div class="row">
+        <input type="password" id="flashKey" name="flashKey" autocomplete="off" spellcheck="false" placeholder="Paste the Flash key">
+        <button class="ghost" id="flashKeyShow" type="button">Show</button>
+        <button class="ghost" id="flashKeyForget" type="button">Forget</button>
+      </div>
+      <div class="check-line"><label class="chk"><input type="checkbox" id="flashRemember" name="flashRemember"><span>Remember on this device<small>Saved in this browser’s storage for this site. Unticked, the key lasts until you close the page. It is sent only to the Flash address above, in a request header.</small></span></label> <button type="button" class="info" data-info="flashRemember"></button></div>
+      <div class="row" style="margin-top:10px"><button class="ghost" id="flashCheck" type="button">Check Flash</button><button type="button" class="info" data-info="flashCheck"></button></div>
+      <p class="hint" id="flashCheckOut" role="status"></p>
+      <p class="hint">Flash runs on your pod behind a small proxy that checks the key. The proxy must be running on the pod: see “Flash (your own pod)” in the README for the setup steps.</p>
+    </div>
   </div>
   <p id="settingsStatus" class="status" role="status"></p>
 </section>
@@ -87,7 +103,7 @@
   <div class="intro">
     <div>
       <h1>Find your next sound.</h1>
-      <p>Blend genres and shape the tempo, mood, and arrangement. Generate with Lyria 3 or with ACE-Step on your own pod, or download a song spec for Suno.</p>
+      <p>Blend genres and shape the tempo, mood, and arrangement. Generate with Lyria 3, or with ACE-Step or Flash (which sings your lyrics) on your own pod, or download a song spec for Suno.</p>
     </div>
     <section class="example" aria-labelledby="example-title">
       <div class="example-copy">
@@ -200,6 +216,11 @@
         <input type="range" id="aceDur" name="aceDur" min="10" max="600" step="5">
         <p class="hint">ACE-Step makes any length from 10 s to 10 min; longer takes longer to generate.</p>
       </div>
+      <div id="flashDurRow" hidden>
+        <div class="label-line" style="margin-top:12px"><label class="lbl" for="flashDur">Duration</label> <output id="flashDurV"></output> <button type="button" class="info" data-info="flashDuration"></button></div>
+        <input type="range" id="flashDur" name="flashDur" min="10" max="600" step="5">
+        <p class="hint">Flash makes any length from 10 s to 10 min; longer takes longer to generate.</p>
+      </div>
       <div id="loraRow" hidden>
         <div class="check-line" style="margin-top:12px"><label class="chk"><input type="checkbox" id="loraOn" name="loraOn"><span>LoRA: <span id="loraName"></span><small id="loraState" role="status"></small></span></label> <button type="button" class="info" data-info="lora"></button></div>
         <div id="loraScaleRow" class="lora-scale" hidden>
@@ -207,8 +228,15 @@
           <input type="range" id="loraScale" name="loraScale" min="0" max="1" step="0.05">
         </div>
       </div>
-      <div class="check-line" id="vocalsRow"><label class="chk"><input type="checkbox" id="vocals" name="vocals"><span>Vocals<small>Lyria sings, writing its own lyrics. Off, the track is instrumental.</small></span></label> <button type="button" class="info" data-info="vocals"></button></div>
-      <div class="check-line"><label class="chk"><input type="checkbox" id="stems" name="stems"><span>Stems<small>Separate generations with role prompts (drums, bass, chords and pads, melody, plus vocals with Lyria when Vocals is ticked) sharing tempo, key and seed. They are separate clips, so they may not line up perfectly.</small></span></label> <button type="button" class="info" data-info="stems"></button></div>
+      <div class="check-line" id="vocalsRow"><label class="chk"><input type="checkbox" id="vocals" name="vocals"><span>Vocals<small id="vocalsHint">Lyria sings, writing its own lyrics. Off, the track is instrumental.</small></span></label> <button type="button" class="info" data-info="vocals"></button></div>
+      <div id="flashLyricsRow" class="flash-lyrics" hidden>
+        <div class="label-line"><label class="lbl" for="flashLyrics">Lyrics (Flash)</label> <button type="button" class="info" data-info="flashLyrics"></button></div>
+        <textarea id="flashLyrics" name="flashLyrics" rows="8" spellcheck="false" placeholder="[Verse 1]&#10;Write the first verse here&#10;[Chorus]&#10;Write the chorus here"></textarea>
+        <p class="hint">Flash sings only what you write here, in any of about 30 languages; leave empty for an instrumental. Section tags like [Chorus - Full Band] shape each part.</p>
+        <p class="hint" id="flashCount" role="status"></p>
+        <p class="hint" id="flashNote" role="status" hidden>No lyrics yet, so Flash will make an instrumental.</p>
+      </div>
+      <div class="check-line"><label class="chk"><input type="checkbox" id="stems" name="stems"><span>Stems<small>Separate generations with role prompts (drums, bass, chords and pads, melody, plus vocals with Lyria, or with Flash when you wrote lyrics, when Vocals is ticked) sharing tempo, key and seed. They are separate clips, so they may not line up perfectly.</small></span></label> <button type="button" class="info" data-info="stems"></button></div>
       <div class="check-line"><label class="chk sub" id="splitRow"><input type="checkbox" id="split" name="split" disabled><span>Use the gp-master stem splitter instead<small>One generation, then drums, bass and “other” are separated in this browser by gp-master. Downloads about 60 MB of models the first time; a full song takes several minutes to split.</small></span></label> <button type="button" class="info" data-info="split"></button></div>
     </div>
     <div class="go">
@@ -270,6 +298,7 @@
 <script src="mix.js"></script>
 <script src="lyria.js"></script>
 <script src="ace.js"></script>
+<script src="flash.js"></script>
 <script src="store.js"></script>
 <script src="similar.js"></script>
 <script src="app.js"></script>

@@ -2,6 +2,19 @@
 
 All notable changes to Randomash, newest first. The app has no version numbers, so entries are grouped by date.
 
+## 2026-12-19 — Flash engine
+
+### Added
+
+- **ACE Music v1 Flash as a third engine.** Choose **Flash · your pod** next to Lyria 3 and ACE-Step and Randomash generates on your own RunPod pod, with no per-clip charge. Enter the Flash address and key under **API keys & settings**, then press **Check Flash**. Setup steps are in `docs/flash-pod-setup.md`.
+- **Flash sings.** Tick **Vocals** and write lyrics in the new box (section tags like `[Verse 1]` and `[Chorus]` shape each part, about 30 languages). With no lyrics the song is an instrumental, and a note says so. A live character count shows the 4096-character limit for description plus lyrics, and Generate is blocked when you go over.
+- **Duration slider** for Flash, from 10 seconds to 10 minutes. Stems (with a vocals-only part when you wrote lyrics), the gp-master splitter, Trim and Heard before work with Flash songs. Cancel asks Flash to stop the song.
+- History shows Flash runs with their duration (and "vocals" when sung), and restoring one brings back the engine, duration, vocals and lyrics. Your Lyria prepay balance is never touched by Flash runs.
+
+### Changed
+
+- ACE-Step stays as it was, beside Flash. The Vocals tick now also shows for Flash (and still hides for ACE-Step).
+
 ## 2026-12-16 — Heard before
 
 ### Added

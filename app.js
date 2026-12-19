@@ -1,10 +1,11 @@
-/* Randomash UI. Depends on mix.js (Mix), lyria.js (Lyria), ace.js (Ace), store.js (Store). */
+/* Randomash UI. Depends on mix.js (Mix), lyria.js (Lyria), ace.js (Ace), flash.js (Flash), store.js (Store). */
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const UIKEY = 'randomash.ui.v1', KEYKEY = 'randomash.key.v1', BALKEY = 'randomash.balance.v1';
   const ACEKEY = 'randomash.acekey.v1', ACECFG = 'randomash.ace.v1';
+  const FLASHKEY = 'randomash.flashkey.v1', FLASHCFG = 'randomash.flash.v1';
   const lsGet = k => { try { return localStorage.getItem(k); } catch (_) { return null; } };
   const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (_) {} };
   const qs = new URLSearchParams(location.search);
@@ -16,6 +17,7 @@
     genres: [], tempo: 120, energy: 50, mood: 'cinematic', key: 'minor', root: '', mode: '', arrangement: 'none',
     seed: randSeed(), seedRandom: true, vocals: false, stems: false, split: false, dry: true, length: Lyria.LYRIA.DEFAULT_LENGTH,
     engine: 'lyria', aceSeconds: Ace.ACE.DURATION.def,
+    flashSeconds: Flash.FLASH.DURATION.def, flashLyrics: '',     // Flash: duration and the words it sings (empty = instrumental)
     loraOn: false, loraScale: 1, loraId: Ace.ACE.LORAS[0].id,   // ACE-Step LoRA switch; the pod's real state wins on load
     autoMatch: true,                                            // play a saved clip when the mix matches a past run
     promptEdited: false, prompt: ''
@@ -26,15 +28,22 @@
   let tempoTouched = false, busy = false, abortCtl = null, currentRunId = null, apiKey = '';
   // ACE-Step pod: address, model and steps are saved in randomash.ace.v1; the key only when Remember is ticked.
   let aceKeyVal = '', aceCfg = { url: '', model: '', steps: 0 }, aceDefaultModel = '';
+  // Flash pod (ACE Music v1 Flash behind the owner's proxy): address saved in randomash.flash.v1; the key only when Remember is ticked.
+  let flashKeyVal = '', flashCfg = { url: '' };
 
   function randSeed() { return Math.floor(Math.random() * 2147483647); }
   const LEN = () => Lyria.lengthOf(S.length);
   const unitCost = () => LEN().costUsd;
   // State as the prompt template sees it: adds the length wording for the chosen option.
   const isAce = () => S.engine === 'ace';
-  // Vocals only exist for Lyria; S.vocals is kept so switching back restores the tick.
-  const vocalsOn = () => S.vocals && !isAce();
-  const ps = () => Object.assign({}, S, { lengthText: LEN().promptLength, vocals: vocalsOn() });
+  const isFlash = () => S.engine === 'flash';
+  const engineName = e => e === 'ace' ? 'ACE-Step' : e === 'flash' ? 'Flash' : 'Lyria';
+  // Vocals: not for ACE-Step (S.vocals is kept so switching back restores the tick). Flash sings only what is written
+  // in the lyrics box, so a ticked Vocals with no lyrics is an instrumental.
+  const flashWords = () => S.flashLyrics.trim();
+  const vocalsOn = () => S.vocals && !isAce() && (!isFlash() || !!flashWords());
+  // Flash has no length wording in its description (the duration is its own field); null leaves the clause out.
+  const ps = () => Object.assign({}, S, { lengthText: isFlash() ? null : LEN().promptLength, vocals: vocalsOn() });
   const clock = sec => Ace.clock(sec * 1000);
   // The vocal style the primary genre brings (genre's own, else its family's).
   const primaryVocals = () => Mix.vocalStyle(IDX && IDX.byId[S.genres[0]]);
@@ -43,13 +52,14 @@
   async function boot() {
     $('modelInfo').innerHTML = Object.values(Lyria.LYRIA.LENGTHS).map(L =>
       `${esc(L.label)}: <code>${esc(L.ids[0])}</code>${L.ids.length > 1 ? ` (falls back to <code>${esc(L.ids.slice(1).join(', '))}</code>)` : ''}, about $${L.costUsd.toFixed(2)} each`).join('<br>')
-      + '<br>ACE-Step: the model on your own pod (Pod default, or pick one under ACE-Step pod), any length from 10 s to 10 min, no per-clip charge';
+      + '<br>ACE-Step: the model on your own pod (Pod default, or pick one under ACE-Step pod), any length from 10 s to 10 min, no per-clip charge'
+      + `<br>Flash: <code>${esc(Flash.FLASH.NAME)}</code> on your own pod behind the Flash proxy, any length from 10 s to 10 min, sings your lyrics, no per-clip charge`;
     $('aceCorsCmd').textContent = Ace.ACE.CORS_SNIPPET;
     let cat;
     try { cat = await (await fetch('genres.json', { cache: 'no-cache' })).json(); }
     catch (e) { setStatus('Could not load genres.json. Serve this folder over http(s); opening the file directly does not work.', 'err'); return; }
     IDX = Mix.index(cat);
-    buildControls(); buildPicker(); loadUI(); loadKey(); loadAce(); wire();
+    buildControls(); buildPicker(); loadUI(); loadKey(); loadAce(); loadFlash(); wire();
     if (qs.get('dry') === '1') S.dry = true;
     heard.key = genreKey(S.genres);                                   // no "Heard before" clip on page load
     applyStateToControls(); applyLoraControls(); renderAll();
@@ -70,8 +80,10 @@
       if (Mix.MODES.some(m => m.id === u.mode)) S.mode = u.mode;
       if (u.arrangement in Mix.ARRANGEMENTS) S.arrangement = u.arrangement;
       if (Lyria.LYRIA.LENGTHS[u.length]) S.length = u.length;
-      if (u.engine === 'ace' || u.engine === 'lyria') S.engine = u.engine;
+      if (u.engine === 'ace' || u.engine === 'lyria' || u.engine === 'flash') S.engine = u.engine;
       if (Number.isFinite(u.aceSeconds)) S.aceSeconds = aceSecs(u.aceSeconds);
+      if (Number.isFinite(u.flashSeconds)) S.flashSeconds = flashSecs(u.flashSeconds);
+      if (typeof u.flashLyrics === 'string') S.flashLyrics = u.flashLyrics.slice(0, Flash.FLASH.TEXT_MAX);
       for (const k of ['seedRandom', 'vocals', 'stems', 'split', 'dry', 'promptEdited', 'loraOn', 'autoMatch']) if (typeof u[k] === 'boolean') S[k] = u[k];
       if (Number.isFinite(u.loraScale) && u.loraScale >= 0 && u.loraScale <= 1) S.loraScale = u.loraScale;
       if (Ace.ACE.LORAS.some(l => l.id === u.loraId)) S.loraId = u.loraId;
@@ -88,6 +100,17 @@
     if (k) { apiKey = k; $('key').value = k; $('keyRemember').checked = true; }
   }
   const aceSecs = v => { const D = Ace.ACE.DURATION; return Math.max(D.min, Math.min(D.max, Math.round(v / D.step) * D.step)); };
+  const flashSecs = v => { const D = Flash.FLASH.DURATION; return Math.max(D.min, Math.min(D.max, Math.round(v / D.step) * D.step)); };
+  function loadFlash() {
+    try {
+      const c = JSON.parse(lsGet(FLASHCFG) || 'null');
+      if (c && typeof c === 'object' && typeof c.url === 'string' && Flash.origin(c.url)) flashCfg.url = Flash.origin(c.url);
+    } catch (_) {}
+    const k = lsGet(FLASHKEY);
+    if (k) { flashKeyVal = k; $('flashKey').value = k; $('flashRemember').checked = true; }
+    $('flashUrl').value = flashCfg.url;
+  }
+  const saveFlash = () => lsSet(FLASHCFG, JSON.stringify({ url: flashCfg.url }));   // never the key
   function loadAce() {
     try {
       const c = JSON.parse(lsGet(ACECFG) || 'null');
@@ -117,11 +140,13 @@
   }
   const aceReady = () => !!Ace.podOrigin(aceCfg.url) && !!aceKeyVal;
   // Mark the Settings button when the chosen engine has no credentials yet.
+  const flashReady = () => !!Flash.origin(flashCfg.url) && !!flashKeyVal;
   function renderKeyMarker() {
-    const need = isAce() ? !aceReady() : !apiKey, b = $('setBtn');
+    const need = isAce() ? !aceReady() : isFlash() ? !flashReady() : !apiKey, b = $('setBtn');
     $('keyDot').hidden = !need;
     b.classList.toggle('needs-key', need);
-    if (need) b.setAttribute('aria-label', 'API keys & settings: ' + (isAce() ? (Ace.podOrigin(aceCfg.url) ? 'pod API key needed' : 'pod address and key needed') : 'Gemini API key needed'));
+    if (need) b.setAttribute('aria-label', 'API keys & settings: ' + (isAce() ? (Ace.podOrigin(aceCfg.url) ? 'pod API key needed' : 'pod address and key needed')
+      : isFlash() ? (Flash.origin(flashCfg.url) ? 'Flash key needed' : 'Flash address and key needed') : 'Gemini API key needed'));
     else b.removeAttribute('aria-label');
   }
   function openSettings(focusId) {
@@ -238,6 +263,8 @@
     $('aceSteps').placeholder = m ? `Auto: ${Ace.stepsFor(m)} (for ${m})` : 'Auto: 8 for turbo, 50 otherwise';
   }
 
+  /* Flash request for one call: the description is the call's prompt; lyrics only on the parts that sing. */
+  const flashBody = c => Flash.requestBody({ caption: c.prompt, lyrics: c.lyrics || '', duration: S.flashSeconds, seed: S.seed, bpm: S.tempo, keyscale: Mix.specKey(S) });
   const aceModelNow = () => aceCfg.model || '';
   function aceBody(prompt) {
     return Ace.requestBody({ prompt, duration: S.aceSeconds, seed: S.seed, bpm: S.tempo, keyScale: Mix.specKey(S),
@@ -285,9 +312,11 @@
     $('keyFeel').innerHTML = Object.keys(kf).map(k => `<label><input type="radio" name="keyFeel" value="${k}"><span>${kf[k]}</span></label>`).join('');
     $('root').innerHTML = '<option value="">Any key (Lyria chooses)</option>' + Mix.KEY_ROOTS.map(r => `<option value="${r.id}">${r.ui}</option>`).join('');
     $('mode').innerHTML = '<option value="">Any mode (Lyria chooses)</option>' + Mix.MODES.map(m => `<option value="${m.id}">${m.name} · ${m.mood}</option>`).join('');
-    $('engineSeg').innerHTML = [['lyria', 'Lyria 3 · Google'], ['ace', 'ACE-Step · your pod']].map(([k, t]) =>
+    $('engineSeg').innerHTML = [['lyria', 'Lyria 3 · Google'], ['ace', 'ACE-Step · your pod'], ['flash', 'Flash · your pod']].map(([k, t]) =>
       `<label><input type="radio" name="engine" value="${k}"><span>${esc(t)}</span></label>`).join('');
     $('aceDur').min = Ace.ACE.DURATION.min; $('aceDur').max = Ace.ACE.DURATION.max; $('aceDur').step = Ace.ACE.DURATION.step;
+    $('flashDur').min = Flash.FLASH.DURATION.min; $('flashDur').max = Flash.FLASH.DURATION.max; $('flashDur').step = Flash.FLASH.DURATION.step;
+    $('flashLyrics').maxLength = Flash.FLASH.TEXT_MAX;
     $('lengthSeg').innerHTML = Object.entries(Lyria.LYRIA.LENGTHS).map(([k, L]) =>
       `<label><input type="radio" name="length" value="${k}"><span>${esc(L.label)} · ${esc(L.detail)} · $${L.costUsd.toFixed(2)}</span></label>`).join('');
     const ar = { none: 'None', buildup: 'Build-up', drop: 'Drop', stripped: 'Stripped-down', loop: 'Loop-friendly' };
@@ -307,7 +336,7 @@
     const r = document.querySelector(`#keyFeel input[value="${S.key}"]`); if (r) r.checked = true;
     const l = document.querySelector(`#lengthSeg input[value="${S.length}"]`); if (l) l.checked = true;
     const en = document.querySelector(`#engineSeg input[value="${S.engine}"]`); if (en) en.checked = true;
-    $('aceDur').value = S.aceSeconds;
+    $('aceDur').value = S.aceSeconds; $('flashDur').value = S.flashSeconds; $('flashLyrics').value = S.flashLyrics;
     $('seed').value = S.seed; $('seedRandom').checked = S.seedRandom; $('autoMatch').checked = S.autoMatch;
     $('vocals').checked = S.vocals; $('stems').checked = S.stems; $('split').checked = S.split; $('dry').checked = S.dry;
     if (S.promptEdited) $('prompt').value = S.prompt;
@@ -384,7 +413,7 @@
     stopHeard(false); heard.seq = prevSeq;                              // stop the old clip but keep this request current
     heard.matches = ms; heard.cur = ms.indexOf(pick);
     const r = pick.run, when = new Date(r.timestamp);
-    $('heardWhat').textContent = '· ' + when.toLocaleDateString() + (r.engine === 'ace' ? ' · ACE-Step' : ' · Lyria')
+    $('heardWhat').textContent = '· ' + when.toLocaleDateString() + ' · ' + engineName(r.engine)
       + (r.sliders && r.sliders.mood ? ' · ' + r.sliders.mood : '') + (ms.length > 1 ? ` · ${heard.cur + 1} of ${ms.length} matches` : '');
     $('heardNext').hidden = ms.length < 2;
     $('heard').hidden = false;
@@ -446,18 +475,38 @@
     $('split').disabled = !S.stems;
     document.body.classList.toggle('dry', S.dry);
     $('modeRow').hidden = S.key !== 'modal';
-    const ace = isAce();
-    $('lengthWrap').hidden = ace; $('aceDurRow').hidden = !ace; $('vocalsRow').hidden = ace;
+    const ace = isAce(), flash = isFlash();
+    $('lengthWrap').hidden = ace || flash; $('aceDurRow').hidden = !ace; $('flashDurRow').hidden = !flash; $('vocalsRow').hidden = ace;
+    $('vocalsHint').textContent = flash ? 'Flash sings the lyrics you write below. Off, or with no lyrics, the track is instrumental.' : 'Lyria sings, writing its own lyrics. Off, the track is instrumental.';
+    $('flashLyricsRow').hidden = !(flash && S.vocals);
+    renderFlashText();
     renderLora();
     $('aceDurV').textContent = clock(S.aceSeconds);
     $('aceDur').setAttribute('aria-valuetext', clock(S.aceSeconds));
-    $('promptLbl').textContent = ace ? 'ACE-Step tags' : 'Lyria prompt';
+    $('flashDurV').textContent = clock(S.flashSeconds);
+    $('flashDur').setAttribute('aria-valuetext', clock(S.flashSeconds));
+    $('promptLbl').textContent = ace ? 'ACE-Step tags' : flash ? 'Flash description' : 'Lyria prompt';
     $('lengthNote').textContent = S.length === 'full'
       ? 'Full songs cost twice as much and take longer to generate. There is no exact-length setting; the model decides, typically 2–3 minutes.'
       : 'Clips are always 30 seconds. Use Trim on a result to cut a shorter loop (the full clip is still billed).';
   }
 
-  function composed() { return isAce() ? Mix.aceTags(IDX, S) : Mix.composePrompt(IDX, ps()); }
+  function composed() { return isAce() ? Mix.aceTags(IDX, S) : Mix.composePrompt(IDX, ps()); }   // for Flash ps() has no length clause
+
+  /* Flash: description and lyrics share one 4096-character limit. The count and the note under the lyrics box. */
+  const flashTextLen = () => Flash.textLength($('prompt').value.trim(), vocalsOn() ? flashWords() : '');
+  const flashOver = () => isFlash() && flashTextLen() > Flash.FLASH.TEXT_MAX;
+  function renderFlashText() {
+    if (!isFlash()) return;
+    const n = flashTextLen(), max = Flash.FLASH.TEXT_MAX, c = $('flashCount');
+    c.textContent = `${n} of ${max} characters (description + lyrics)`;
+    c.style.color = n > max ? 'var(--warn)' : '';
+    $('flashNote').hidden = !(S.vocals && !flashWords());
+  }
+  // Keep an edited prompt's voice clause in step with Vocals and the lyrics (as Length does for its wording).
+  function syncVoice() {
+    if (S.promptEdited && Mix.voiceIn(S.prompt)) { S.prompt = Mix.setVoice(S.prompt, vocalsOn() ? primaryVocals() : Mix.VOICE.off); $('prompt').value = S.prompt; }
+  }
 
   function renderPrompt() {
     const ex = { ...ps(), genres: EXAMPLE_GENRES, tempo: Mix.defaultTempo(IDX.byId[EXAMPLE_GENRES[0]]) };
@@ -467,6 +516,7 @@
     st.textContent = S.promptEdited ? 'Edited' : S.genres.length ? 'Live' : 'Example preview';
     st.classList.toggle('edited', S.promptEdited);
     $('promptReset').hidden = !S.promptEdited;
+    renderFlashText();
     renderLora();
   }
 
@@ -477,16 +527,17 @@
   /* Enable Generate unless a run is going or there is nothing to send, and say why when it's off for a reason
      the person can fix (a run in progress already shows its own status and a Cancel button). */
   function renderGen() {
-    const empty = !$('prompt').value.trim();
-    $('gen').disabled = busy || empty;
+    const empty = !$('prompt').value.trim(), over = flashOver();
+    $('gen').disabled = busy || empty || over;
     const note = $('genNote');
-    note.hidden = busy || !empty;
-    note.textContent = !S.genres.length ? 'Pick at least one genre to generate.'
+    note.hidden = busy || !(empty || over);
+    note.textContent = over ? `The description and lyrics are ${flashTextLen()} characters together; Flash takes at most ${Flash.FLASH.TEXT_MAX}. Shorten one of them.`
+      : !S.genres.length ? 'Pick at least one genre to generate.'
       : 'The prompt is empty. Type one, or press Reset to composed prompt.';
   }
   function renderCost() {
-    if (isAce()) {
-      $('cost').textContent = (S.dry ? 'Dry run: no request sent. ' : '') + 'Runs on your ACE-Step pod. No per-clip charge; RunPod bills the pod by the hour while it runs.';
+    if (isAce() || isFlash()) {
+      $('cost').textContent = (S.dry ? 'Dry run: no request sent. ' : '') + 'Runs on your ' + (isFlash() ? 'Flash' : 'ACE-Step') + ' pod. No per-clip charge; RunPod bills the pod by the hour while it runs.';
       renderGen();
       $('specDl').disabled = !S.genres.length;
       $('simGo').disabled = !!simCtl || !S.genres.length;
@@ -574,10 +625,12 @@
       const reset = S.promptEdited;
       S.promptEdited = false;
       renderAll(); renderBalance();
-      setStatus(reset ? 'Prompt rebuilt for ' + (isAce() ? 'ACE-Step' : 'Lyria') + ': your edits to the other engine’s prompt were dropped.' : '');
+      setStatus(reset ? 'Prompt rebuilt for ' + engineName(S.engine) + ': your edits to the other engine’s prompt were dropped.' : '');
       if (isAce()) { refreshLora(); if (!aceDefaultModel) learnDefaultModel(); }
     };
     $('aceDur').oninput = e => { S.aceSeconds = aceSecs(+e.target.value); renderControls(); saveUI(); };
+    $('flashDur').oninput = e => { S.flashSeconds = flashSecs(+e.target.value); renderControls(); saveUI(); };
+    $('flashLyrics').addEventListener('input', e => { S.flashLyrics = e.target.value; syncVoice(); renderAll(); });
     // The switch only changes what is sent on the next Generate; nothing goes to the pod until then.
     $('loraOn').onchange = e => { S.loraOn = e.target.checked; renderLora(); saveUI(); };
     $('loraScale').oninput = e => { S.loraScale = Math.max(0, Math.min(1, +e.target.value || 0)); renderLora(); saveUI(); };
@@ -594,9 +647,7 @@
     $('vocals').onchange = e => {
       S.vocals = e.target.checked;
       // Keep an edited prompt in step, as with Length: swap the voice clause for the primary genre's style.
-      if (S.promptEdited && Mix.voiceIn(S.prompt)) {
-        S.prompt = Mix.setVoice(S.prompt, S.vocals ? primaryVocals() : Mix.VOICE.off); $('prompt').value = S.prompt;
-      }
+      syncVoice();
       renderAll();
     };
     $('stems').onchange = e => { S.stems = e.target.checked; renderAll(); };
@@ -668,6 +719,31 @@
       try { await navigator.clipboard.writeText(Ace.ACE.CORS_SNIPPET); setStatus('Command copied.', null, 'settingsStatus'); }
       catch (_) { const r = document.createRange(); r.selectNodeContents($('aceCorsCmd')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); setStatus('Select and copy the command shown.', null, 'settingsStatus'); }
     };
+    // Flash settings. The key goes only to an address Flash.origin approves (checked again in flash.js).
+    const flashErr = msg => { $('flashUrlErr').hidden = !msg; $('flashUrlErr').textContent = msg || ''; $('flashUrl').setAttribute('aria-invalid', !!msg); };
+    const FLASH_BAD = 'That address is not allowed. Use the Flash proxy’s https address, like https://<pod-id>-8002.proxy.runpod.net, or http://localhost:8002 for a pod on this computer. The key is never sent anywhere else.';
+    const flashUrlChanged = commit => {
+      const v = $('flashUrl').value.trim(), o = v ? Flash.origin(v) : '';
+      if (v && !o) { flashCfg.url = ''; flashErr(FLASH_BAD); }
+      else { flashCfg.url = o || ''; flashErr(''); if (commit && o) $('flashUrl').value = o; }
+      saveFlash(); renderKeyMarker();
+    };
+    $('flashUrl').addEventListener('input', () => flashUrlChanged(false));
+    $('flashUrl').addEventListener('change', () => flashUrlChanged(true));
+    $('flashKey').addEventListener('input', e => { flashKeyVal = e.target.value.trim(); if ($('flashRemember').checked) lsSet(FLASHKEY, flashKeyVal || null); renderKeyMarker(); });
+    $('flashRemember').onchange = e => lsSet(FLASHKEY, e.target.checked && flashKeyVal ? flashKeyVal : null);
+    $('flashKeyShow').onclick = () => { const k = $('flashKey'); k.type = k.type === 'password' ? 'text' : 'password'; $('flashKeyShow').textContent = k.type === 'password' ? 'Show' : 'Hide'; };
+    $('flashKeyForget').onclick = () => { flashKeyVal = ''; $('flashKey').value = ''; $('flashRemember').checked = false; lsSet(FLASHKEY, null); renderKeyMarker(); setStatus('Flash key removed from this page and from this browser’s storage.', null, 'settingsStatus'); };
+    $('flashCheck').onclick = async () => {
+      const out = $('flashCheckOut'), say = (t, bad) => { out.textContent = t; out.style.color = bad ? 'var(--warn)' : ''; };
+      flashUrlChanged(true);
+      if (!Flash.origin(flashCfg.url)) { say('Enter the Flash address first.', true); $('flashUrl').focus(); return; }
+      if (!flashKeyVal) { say('Paste the Flash key first.', true); $('flashKey').focus(); return; }
+      $('flashCheck').disabled = true; say('Checking Flash…');
+      try { const r = await Flash.status(flashCfg.url, flashKeyVal); say('Online. ' + (r.summary === 'online' ? '' : r.summary)); }
+      catch (e) { say(e.message || String(e), true); }
+      finally { $('flashCheck').disabled = false; }
+    };
     const balSet = () => {
       const v = Math.round(parseFloat($('balIn').value) * 100) / 100;
       if (!Number.isFinite(v) || v < 0) { setStatus('Enter the balance as a number, for example 4.12.', 'err', 'settingsStatus'); $('balIn').focus(); return; }
@@ -731,9 +807,11 @@
   function stamp(d) { const p = (n, w) => String(n).padStart(w || 2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${p(d.getMilliseconds(), 3)}`; }
 
   function buildCalls(prompt) {
-    if (!S.stems || S.split) return [{ role: 'mix', label: 'Full mix', prompt }];
+    // Flash: only the full mix and the vocals-only part get the lyrics; instrument parts are instrumental.
+    const words = isFlash() && vocalsOn() ? flashWords() : '';
+    if (!S.stems || S.split) return [{ role: 'mix', label: 'Full mix', prompt, lyrics: words }];
     return Mix.rolesFor(ps()).map(r => ({
-      role: r.id, label: r.label,
+      role: r.id, label: r.label, lyrics: r.id === 'vocals' ? words : '',
       prompt: isAce() ? (S.promptEdited ? Mix.aceRolePrompt(prompt, r) : Mix.aceTags(IDX, S, r))
         : S.promptEdited ? Mix.rolePromptFrom(prompt, r, primaryVocals()) : Mix.composePrompt(IDX, ps(), r)
     }));
@@ -755,15 +833,20 @@
     if (S.seedRandom) { S.seed = randSeed(); $('seed').value = S.seed; }
     const calls = buildCalls(prompt);
     const mode = !S.stems ? 'mix' : S.split ? 'mix+split' : 'stems';
-    const ace = isAce(), unit = ace ? 0 : unitCost(), cost = calls.length * unit, length = S.length;
+    const ace = isAce(), flash = isFlash(), unit = ace || flash ? 0 : unitCost(), cost = calls.length * unit, length = S.length;
 
     if (S.dry) return dryRun(calls, mode, cost);
     if (ace) {
       if (!Ace.podOrigin(aceCfg.url)) { setStatus('Add your ACE-Step pod address (https://<pod-id>-8000.proxy.runpod.net) or turn on Dry run to preview requests.', 'err', 'settingsStatus'); setStatus('Add your pod address under API keys & settings first.', 'err'); openSettings('acePodUrl'); return; }
       if (!aceKeyVal) { setStatus('Add your pod API key under API keys & settings first.', 'err', 'settingsStatus'); setStatus('Add your pod API key first.', 'err'); openSettings('aceKey'); return; }
+    } else if (flash) {
+      if (!Flash.origin(flashCfg.url)) { setStatus('Add your Flash address (https://<pod-id>-8002.proxy.runpod.net) or turn on Dry run to preview requests.', 'err', 'settingsStatus'); setStatus(''); openSettings('flashUrl'); return; }
+      if (!flashKeyVal) { setStatus('Add your Flash key under API keys & settings first.', 'err', 'settingsStatus'); setStatus(''); openSettings('flashKey'); return; }
+      const long = calls.find(c => Flash.textLength(c.prompt, c.lyrics) > Flash.FLASH.TEXT_MAX);
+      if (long) { setStatus(`${long.label}: the description and lyrics are over ${Flash.FLASH.TEXT_MAX} characters together. Shorten one of them.`, 'err'); return; }
     } else if (!apiKey) { setStatus('Add your Gemini API key or turn on Dry run to preview requests.', 'err', 'settingsStatus'); openSettings('key'); return; }
     const left = balLeft();
-    if (!ace && left != null && left - cost < 0 &&
+    if (!ace && !flash && left != null && left - cost < 0 &&
         !confirm(`This run costs about ${money(cost)}, but your estimated prepay balance is ${money(left)}.\n\nIf the balance has really run out, Google will refuse the request. Generate anyway?`)) {
       setStatus('Not generated. Update the balance under Settings if AI Studio shows more.'); return;
     }
@@ -785,8 +868,9 @@
       id, timestamp: now.toISOString(),
       genres: S.genres.slice(), genreNames: S.genres.map(g => IDX.byId[g].name),
       sliders: { tempo: S.tempo, energy: S.energy, mood: S.mood, key: S.key, root: S.root, mode: S.key === 'modal' ? S.mode : '', arrangement: S.arrangement },
-      prompt, promptEdited: S.promptEdited, seed: S.seed, seedSent: true, model: ace ? (aceModelNow() || 'pod default') : Lyria.modelFor(length), length, vocals: vocalsOn(), mode,
-      engine: S.engine, ...(ace ? { durationSec: S.aceSeconds } : {}),
+      prompt, promptEdited: S.promptEdited, seed: S.seed, seedSent: true, model: ace ? (aceModelNow() || 'pod default') : flash ? Flash.FLASH.NAME : Lyria.modelFor(length), length, vocals: vocalsOn(), mode,
+      engine: S.engine, ...(ace ? { durationSec: S.aceSeconds } : flash ? { durationSec: S.flashSeconds } : {}),
+      ...(flash && vocalsOn() ? { lyrics: flashWords() } : {}),
       ...(ace ? { lora: lora.apply ? { id: LORA().id, name: LORA().name, on: lora.on, scale: lora.on ? S.loraScale : null, trigger: lora.on ? LORA().trigger : '' } : null } : {}),
       files: [], refusals: [], modelText: '', estCostUsd: +cost.toFixed(2), spentUsd: 0, rating: 0, starred: false, notes: ''
     };
@@ -797,17 +881,19 @@
     try {
       for (let i = 0; i < calls.length; i++) {
         const c = calls[i];
-        setStatus(ace ? `Generating ${c.label.toLowerCase()} (${i + 1} of ${calls.length}) on your ACE-Step pod…`
+        setStatus(ace || flash ? `Generating ${c.label.toLowerCase()} (${i + 1} of ${calls.length}) on your ${flash ? 'Flash' : 'ACE-Step'} pod…`
           : `Generating ${c.label.toLowerCase()} (${i + 1} of ${calls.length}) · est. $${unit.toFixed(2)} for this ${length === 'full' ? 'song' : 'clip'}${length === 'full' ? ' (full songs can take a minute or more)' : ''}…`, 'busy');
-        const tag = ace ? `${c.label} (${i + 1} of ${calls.length}): ` : '';
+        const tag = ace || flash ? `${c.label} (${i + 1} of ${calls.length}): ` : '';
         try {
-          const r = ace
+          const r = flash
+            ? await Flash.generate({ base: flashCfg.url, key: flashKeyVal, body: flashBody(c), signal: abortCtl.signal, onStatus: t => setStatus(tag + t, 'busy') })
+            : ace
             // The toggle goes right before each song (stems are separate songs); runs are one at a time, so no
             // other toggle is sent until this song has finished.
             ? await Ace.generate({ base: aceCfg.url, key: aceKeyVal, body: aceBody(sendPrompt(c.prompt, lora.on)), lora: lora.apply, signal: abortCtl.signal, onStatus: t => setStatus(tag + t, 'busy') })
             : await Lyria.generate({ key: apiKey, prompt: c.prompt, seed: S.seed, length, signal: abortCtl.signal, onStatus: t => setStatus(t, 'busy') });
-          // A returned Lyria clip is billed; refusals and errors are assumed not to be. ACE-Step never touches the balance.
-          if (!ace) { run.spentUsd = Math.round((run.spentUsd + unit) * 10000) / 10000; balSpend(unit); }
+          // A returned Lyria clip is billed; refusals and errors are assumed not to be. ACE-Step and Flash never touch the balance.
+          if (!ace && !flash) { run.spentUsd = Math.round((run.spentUsd + unit) * 10000) / 10000; balSpend(unit); }
           run.model = r.model;
           if (!r.seedSent) run.seedSent = false;
           if (r.text && !run.modelText.split('\n').includes(r.text)) run.modelText = (run.modelText ? run.modelText + '\n' : '') + r.text;
@@ -861,8 +947,19 @@
     const card = $('resultCard');
     card.hidden = false;
     $('resultTitle').textContent = 'Dry run: nothing was sent';
-    const ace = isAce();
-    $('resultMeta').textContent = `${calls.length} request${calls.length > 1 ? 's' : ''} · ` + (ace ? 'no per-clip charge' : `about $${cost.toFixed(2)} if live`);
+    const ace = isAce(), flash = isFlash();
+    $('resultMeta').textContent = `${calls.length} request${calls.length > 1 ? 's' : ''} · ` + (ace || flash ? 'no per-clip charge' : `about $${cost.toFixed(2)} if live`);
+    if (flash) {
+      const fb = Flash.origin(flashCfg.url) || '<your Flash address>';
+      $('result').innerHTML = calls.map(c => `
+      <div><b>${esc(c.label)}</b>
+      <pre class="reqbox">${esc(`POST ${fb}/api/sessions\nAuthorization: Bearer ••••\n\n${JSON.stringify(flashBody(c), null, 2)}`)}</pre></div>`).join('')
+        + '<p class="hint">Then the page asks <code>/api/sessions/{id}/events</code> every second or two until the song is complete, and downloads it from <code>/api/sessions/{id}/mp3</code>.</p>'
+        + (mode === 'mix+split' ? '<p class="hint">Then the mix would be split into drums, bass and other by gp-master in this browser.</p>' : '');
+      setStatus('Dry run: request shown below. Turn off Dry run to call your Flash pod.');
+      console.info('[Randomash dry run]', calls);
+      return;
+    }
     const url = Lyria.LYRIA.API + 'models/' + Lyria.modelFor(S.length) + ':generateContent';
     const base = Ace.podOrigin(aceCfg.url) || '<your pod address>', pod = base + '/release_task', L = LORA();
     // LoRA as it would be sent: off when the pod has reported it isn't loaded (nothing to switch then).
@@ -885,7 +982,7 @@
     const card = $('resultCard');
     card.hidden = false;
     $('resultTitle').textContent = run.genreNames.join(' + ') || 'Result';
-    $('resultMeta').textContent = `seed ${run.seed} · ${run.model}` + (run.engine === 'ace' ? ` · ACE-Step ${clock(run.durationSec)}` : '');
+    $('resultMeta').textContent = `seed ${run.seed} · ${run.model}` + (run.engine === 'ace' ? ` · ACE-Step ${clock(run.durationSec)}` : run.engine === 'flash' ? ` · Flash ${clock(run.durationSec)}` : '');
     $('result').innerHTML = `<div class="meta"></div><div class="clips"></div>`;
     return { card, clips: $('result').querySelector('.clips'), meta: $('result').querySelector('.meta') };
   }
@@ -1255,7 +1352,7 @@
           <button type="button" class="star${r.starred ? ' on' : ''}" data-act="star" aria-pressed="${!!r.starred}" aria-label="Star">${r.starred ? '★' : '☆'}</button>
           <button type="button" class="main" data-act="restore" title="Restore these genres and settings">
             <span class="gn">${esc((r.genreNames || r.genres || []).join(' + '))}</span>
-            <span class="meta">${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${esc(sl.mood || '')} · ${sl.tempo || '?'} BPM${(() => { const k = Mix.keyLabel(sl.key, sl.root, sl.mode); return k ? ' · ' + esc(k) : ''; })()} · ${r.engine === 'ace' ? 'ACE-Step · ' + clock(r.durationSec || 0) + (r.lora && r.lora.on ? ' · LoRA ' + esc(r.lora.name) + ' ' + (+r.lora.scale).toFixed(2) : '') :(r.length === 'full' ? 'song' : 'clip') + (r.vocals ? ' · vocals' : '')} ·${esc(r.mode || 'mix')} · seed ${r.seed}${r.seedSent === false ? ' (not sent)' : ''}</span>
+            <span class="meta">${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${esc(sl.mood || '')} · ${sl.tempo || '?'} BPM${(() => { const k = Mix.keyLabel(sl.key, sl.root, sl.mode); return k ? ' · ' + esc(k) : ''; })()} · ${r.engine === 'flash' ? 'Flash · ' + clock(r.durationSec || 0) + (r.vocals ? ' · vocals' : '') : r.engine === 'ace' ? 'ACE-Step · ' + clock(r.durationSec || 0) + (r.lora && r.lora.on ? ' · LoRA ' + esc(r.lora.name) + ' ' + (+r.lora.scale).toFixed(2) : '') :(r.length === 'full' ? 'song' : 'clip') + (r.vocals ? ' · vocals' : '')} ·${esc(r.mode || 'mix')} · seed ${r.seed}${r.seedSent === false ? ' (not sent)' : ''}</span>
           </button>
         </div>
         <div class="row" style="margin-top:4px">
@@ -1315,8 +1412,13 @@
     if (sl.arrangement in Mix.ARRANGEMENTS) S.arrangement = sl.arrangement;
     S.seed = r.seed | 0; S.seedRandom = false;
     S.stems = r.mode === 'stems' || r.mode === 'mix+split'; S.split = r.mode === 'mix+split';
-    S.engine = r.engine === 'ace' ? 'ace' : 'lyria';                 // runs from before ACE-Step were Lyria
-    if (S.engine === 'ace') {
+    S.engine = r.engine === 'ace' || r.engine === 'flash' ? r.engine : 'lyria';   // runs from before ACE-Step were Lyria
+    if (S.engine === 'flash') {
+      if (Number.isFinite(r.durationSec)) S.flashSeconds = flashSecs(r.durationSec);
+      S.vocals = r.vocals === true;
+      if (S.vocals && typeof r.lyrics === 'string') S.flashLyrics = r.lyrics.slice(0, Flash.FLASH.TEXT_MAX);
+    }
+    else if (S.engine === 'ace') {
       if (Number.isFinite(r.durationSec)) S.aceSeconds = aceSecs(r.durationSec);
       // The switch is set from the run; it goes to the pod on the next Generate. Runs from before the switch were off.
       S.loraOn = !!(r.lora && r.lora.on);
@@ -1339,7 +1441,7 @@
   /* Every <button class="info" data-info="key"> shows INFO[key] in one shared popup (#tip):
      on hover and keyboard focus, or on tap for touch screens. Esc, scrolling or moving away hides it. */
   const INFO = {
-    dry: ['Dry run', 'Shows the exact request that would be sent, to Google for Lyria or to your pod for ACE-Step, and what it would cost, without sending anything. Nothing is charged. Turn it off when you’re ready to generate for real.'],
+    dry: ['Dry run', 'Shows the exact request that would be sent, to Google for Lyria or to your pod for ACE-Step and Flash, and what it would cost, without sending anything. Nothing is charged. Turn it off when you’re ready to generate for real.'],
     apikey: ['Gemini API key', 'For Lyria and Songs like this mix. Your key from Google AI Studio. It stays in this browser and is sent only to Google in a request header. Restrict it to the Generative Language API and this site in Google Cloud.'],
     remember: ['Remember the key', 'Keeps the key in this browser’s storage so you don’t have to paste it each visit. Leave it off on shared computers; Forget removes it.'],
     balance: ['Prepay balance', 'Google has no way to read your balance automatically. Type the figure AI Studio shows; the app subtracts about $0.04 per clip or $0.08 per song and shows what’s left next to Current mix. Only this browser sees it.'],
@@ -1357,10 +1459,16 @@
     arrangement: ['Arrangement', 'The track’s shape: a gradual build-up, building to a drop, stripped-down, or loop-friendly with a steady groove. None leaves it to the model.'],
     seed: ['Seed', 'The model’s dice roll. The style comes from the prompt; the seed picks which take you get. Same prompt + same seed gives the same track again, so lock it to hear the effect of changing one setting.'],
     seedRandom: ['New random seed', 'On: every Generate rolls a new seed, so you get a different track from the same recipe. Off: the seed is locked. Restoring a run from history locks its seed.'],
-    prompt: ['Prompt', 'The text sent to the engine, rebuilt live from your choices. For Lyria it is a sentence; for ACE-Step it is a list of comma-separated style tags (tempo and key go in their own fields, not in the tags). You can edit it directly; live updates then pause until you press Reset. English only, and don’t name real artists. Switching engine rebuilds it.'],
-    length: ['Length (Lyria)', 'Clip: always 30 seconds, about $0.04. Full song: about 2–3 minutes, about $0.08. You pay per generation, not per second, so trimming afterwards doesn’t lower the cost. ACE-Step has a Duration slider instead.'],
-    engine: ['Engine', 'Lyria 3 is Google’s model, called with your Gemini key and billed per clip. ACE-Step runs on your own RunPod pod with your pod key: no per-clip charge (RunPod bills the pod by the hour), any length from 10 seconds to 10 minutes, always instrumental. Both use the same genres, tempo, mood, key and seed. Set up each under API keys & settings.'],
+    prompt: ['Prompt', 'The text sent to the engine, rebuilt live from your choices. For Lyria it is a sentence; for Flash it is the same sentence without the length (the duration, tempo and key go in their own fields); for ACE-Step it is a list of comma-separated style tags. You can edit it directly; live updates then pause until you press Reset. English only, and don’t name real artists. Switching engine rebuilds it.'],
+    length: ['Length (Lyria)', 'Clip: always 30 seconds, about $0.04. Full song: about 2–3 minutes, about $0.08. You pay per generation, not per second, so trimming afterwards doesn’t lower the cost. ACE-Step and Flash have a Duration slider instead.'],
+    engine: ['Engine', 'Lyria 3 is Google’s model, called with your Gemini key and billed per clip. ACE-Step runs on your own RunPod pod with your pod key: no per-clip charge (RunPod bills the pod by the hour), any length from 10 seconds to 10 minutes, always instrumental. Flash (ACE Music v1 Flash) also runs on your own pod, behind a small proxy with its own key: any length from 10 seconds to 10 minutes, and it sings the lyrics you write. All three use the same genres, tempo, mood, key and seed. Set up each under API keys & settings.'],
     aceDuration: ['Duration (ACE-Step)', 'How long the track is, from 10 seconds to 10 minutes in 5-second steps. Longer tracks take longer on the pod. There is no per-clip charge; RunPod bills the pod by the hour while it runs.'],
+    flashDuration: ['Duration (Flash)', 'How long the song is, from 10 seconds to 10 minutes in 5-second steps. Longer songs take longer to render; the page waits for the whole song before playing it. There is no per-clip charge; RunPod bills the pod by the hour while it runs.'],
+    flashLyrics: ['Lyrics (Flash)', 'The words Flash sings, in any of about 30 languages. Use section tags such as [Verse 1], [Chorus] or [Chorus - Full Band] to shape each part. Leave it empty and the song is an instrumental. The description and the lyrics together can be at most 4096 characters. They are sent only to your Flash address, and saved in this browser with your other settings.'],
+    flashUrl: ['Flash address', 'Where the Flash proxy runs, like https://<pod-id>-8002.proxy.runpod.net (port 8002 on your RunPod pod), or http://localhost:8002 for a pod on this computer. Only RunPod and localhost addresses are accepted, so the Flash key can never be sent anywhere else.'],
+    flashKey: ['Flash key', 'The key the Flash proxy on your pod asks for. It stays in this browser and is sent only to the Flash address above, as an Authorization header. It is not your Gemini key or the ACE-Step pod key.'],
+    flashRemember: ['Remember the Flash key', 'Keeps the Flash key in this browser’s storage so you don’t have to paste it each visit. Leave it off on shared computers; Forget removes it.'],
+    flashCheck: ['Check Flash', 'Asks the Flash service (through the proxy) whether it is up, and shows what it says about itself. It generates nothing. A stopped pod, a wrong key or a blocked site each give a different message.'],
     acePod: ['Pod address', 'Where your ACE-Step API runs, like https://<pod-id>-8000.proxy.runpod.net (port 8000 on your RunPod pod), or http://localhost:8000 for a pod on this computer. Only RunPod and localhost addresses are accepted, so the pod key can never be sent anywhere else.'],
     aceKey: ['Pod API key', 'The key your pod’s API asks for. On the pod it is in /workspace/.ace_env. It stays in this browser and is sent only to the pod address above, as an Authorization header. The pod allows this site only after the CORS step below, unless you run Randomash on localhost.'],
     aceRemember: ['Remember the pod key', 'Keeps the pod key in this browser’s storage so you don’t have to paste it each visit. Leave it off on shared computers; Forget removes it.'],
@@ -1370,12 +1478,12 @@
     loraScale: ['LoRA strength','How strongly the LoRA shapes the sound, from 0 (no effect) to 1 (full). Sent to the pod right before the switch on each Generate. Shown only while the LoRA is on.'],
     aceSteps: ['Steps','How many refinement steps the pod runs. Leave it blank for the usual value: 8 for turbo models, 50 for others. With Pod default, Randomash asks the pod which model that is when the page opens, so blank means 8 on an xl-turbo pod; the box shows what it will send. More steps take longer.'],
     aceCors: ['Allow this website on the pod', 'Browsers only let a website talk to the pod if the pod allows it. ACE-Step allows localhost out of the box, so Randomash on localhost just works. For the online version, run the command shown on the pod to add this site, then restart the ACE-Step API server. Redo it if the pod’s code is replaced.'],
-    vocals: ['Vocals (Lyria)', 'Lyria only; ACE-Step makes instrumentals. Off: the prompt says “instrumental”. On: the primary genre picks the vocal style, e.g. “with deep guttural growled vocals” for death metal or “with rhythmic rapped vocals” for boom bap; hover a genre to see its style. Lyria writes its own lyrics, in English. Any lyrics it returns appear as the Model note. Don’t ask for a real singer’s voice. With Stems, vocals become a fifth part.'],
-    stems: ['Stems', 'Makes separate generations for drums, bass, chords and pads, and melody (plus vocals with Lyria when Vocals is on), all with the same tempo, key and seed. Four or five times the cost with Lyria, four pod runs with ACE-Step, and as separate takes they may not line up perfectly.'],
-    split: ['gp-master splitter', 'Generates one mix (with Lyria or ACE-Step), then separates drums, bass and “other” in your browser with gp-master, plus vocals when Vocals is on (Lyria). Costs one generation and the parts line up exactly. Downloads about 60 MB of models the first time (about 125 MB with vocals).'],
+    vocals: ['Vocals (Lyria)', 'Lyria and Flash; ACE-Step makes instrumentals. Off: the prompt says “instrumental”. On: the primary genre picks the vocal style, e.g. “with deep guttural growled vocals” for death metal or “with rhythmic rapped vocals” for boom bap; hover a genre to see its style. Lyria writes its own lyrics, in English; any lyrics it returns appear as the Model note. Flash sings only the lyrics you write in the box that appears; with no lyrics it makes an instrumental. Don’t ask for a real singer’s voice. With Stems, vocals become a fifth part.'],
+    stems: ['Stems', 'Makes separate generations for drums, bass, chords and pads, and melody (plus a vocals part with Lyria, or with Flash when you wrote lyrics, when Vocals is on), all with the same tempo, key and seed. Four or five times the cost with Lyria, four or five pod runs with ACE-Step or Flash, and as separate takes they may not line up perfectly.'],
+    split: ['gp-master splitter', 'Generates one mix (with Lyria, ACE-Step or Flash), then separates drums, bass and “other” in your browser with gp-master, plus vocals when Vocals is on (Lyria, or Flash with lyrics). Costs one generation and the parts line up exactly. Downloads about 60 MB of models the first time (about 125 MB with vocals).'],
     songspec: ['Song spec (loop)', 'Downloads <genres>-loop.songspec.md, a GP Song Tools song spec for a Suno loop (request: sound, loop: true, instrumental: true) with this tempo and, for a major or minor key, the key. Its Sound section is the prompt above with the vocals and the Lyria length wording taken out, up to 500 characters; Notes lists the genres and settings. Open it in Spec to Suno, or give it to Claude. Free: made in your browser, nothing is sent.'],
     similar: ['Songs like this mix', 'Finds released songs that sound like your blend, from two sources. ListenBrainz lists songs tagged with all your genres by the MusicBrainz community (no key needed; the tag may be on the song, its album or its artist). Gemini (with your key, one small text request, not Lyria) names a few real songs that already mix these genres, and MusicAtlas finds songs that sound near each of them. Songs found by both sources, or near more than one seed, come first. Similarity is loose, so treat them as nearby, not exact. Preview loads Spotify’s player (a 30-second clip, or the whole song if you’re signed in to Spotify in this browser), or YouTube’s when there’s no Spotify link; nothing loads until you click. Seed songs MusicAtlas hasn’t analysed yet may need a minute; try again. Blueprint opens GP Blueprint with that song (and its YouTube link) filled in, so you can build a Suno and Mozart AI kit from a real recording of your blend; nothing runs until you press Generate there.'],
-    generate: ['Generate and cost', 'Sends the prompt to the chosen engine. With Lyria the estimate shows the cost before you click, and what your balance would be afterwards. With ACE-Step there is no per-clip charge and your Lyria balance is left alone; RunPod bills the pod by the hour. Requests run one at a time; Cancel stops the rest.'],
+    generate: ['Generate and cost', 'Sends the prompt to the chosen engine. With Lyria the estimate shows the cost before you click, and what your balance would be afterwards. With ACE-Step or Flash there is no per-clip charge and your Lyria balance is left alone; RunPod bills the pod by the hour. Requests run one at a time; Cancel stops the rest.'],
     history: ['History', 'Every run you generate, newest first. Click one to restore its genres, settings, key and seed. ☆ stars a run, the 1–5 stars rate it, and the notes box is for your comments.'],
     autoMatch: ['Auto-play matches', 'When the genres in your mix match a run you’ve already made (same genres, any order), play one of its saved clips straight away. With several matching runs it picks one at random. Only clips stored in this browser count; stems and trims are left out. Untick to turn it off.'],
     heard: ['Heard before', 'A clip you already made with exactly these genres, playing from your history. Another plays a different matching clip, picked at random; Stop closes it. It stops by itself when you change the mix or press Generate. Some browsers won’t start sound by themselves; then press ▶.'],
@@ -1408,7 +1516,8 @@
     }
     lines.push(`As primary: “${mood} ${g.name} track…”, tempo set to ${Mix.defaultTempo(g)} BPM, featuring ${g.instruments[0]} and ${g.instruments[1]} (plus ${g.instruments[2]} when it’s the only genre).`);
     lines.push(`As secondary: “…blended with ${g.name} elements…”, adding ${g.instruments[0]}.`);
-    lines.push(`Vocals${S.vocals ? '' : ' (when ticked)'}, as primary: “…${Mix.vocalStyle(g)}…”; as secondary it doesn’t change the voice.`);
+    lines.push(`Vocals${S.vocals ? '' : ' (when ticked)'}${isFlash() ? ' and lyrics are written' : ''}, as primary: “…${Mix.vocalStyle(g)}…”; as secondary it doesn’t change the voice.`);
+    if (isFlash()) lines.push('Flash’s description is this same sentence without the length; the duration, tempo and key travel in their own fields.');
     return [`${g.name} · ${g.bpm[0]}–${g.bpm[1]} BPM · ${g.familyName}`, lines];
   }
   function tipContent(b) {

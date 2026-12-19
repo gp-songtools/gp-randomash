@@ -97,7 +97,7 @@ cat /workspace/.flash_proxy_key
 curl -s https://<pod-id>-8002.proxy.runpod.net/healthz
 ```
 
-That should print `{"ok": true}`. Then check with the key, using single quotes around the header:
+That should print `{"ok": true, "flash": "ready"}`. `flash` says how Flash itself is doing: `ready`, `warming` (still loading), `failed` (its models didn't load) or `down` (not started yet, or stopped). Then check with the key, using single quotes around the header:
 
 ```bash
 curl -s https://<pod-id>-8002.proxy.runpod.net/api/info -H 'Authorization: Bearer PASTE_KEY_HERE'
@@ -111,20 +111,39 @@ curl -s https://<pod-id>-8002.proxy.runpod.net/api/info -H 'Authorization: Beare
 
 ## After a pod restart
 
-Run steps 3 and 4 again; the key file is kept. Or save these lines as `/workspace/start_flash.sh` and call it from your pod's start script (`nohup bash /workspace/start_flash.sh > /workspace/flash_boot.log 2>&1 &`):
+Run steps 3 and 4 again; the key file is kept. Or let the pod do it. Save this as `/workspace/post_start.sh`, and give the pod the start command `bash -c "ln -sf /workspace/post_start.sh /post_start.sh; exec /start.sh"`:
+
+```bash
+#!/bin/bash
+# The pod's START_SERVICES setting picks what starts: both (default), ace or flash.
+S="${START_SERVICES:-both}"
+case "$S" in both|ace|flash) ;; *) S=both ;; esac
+export START_SERVICES="$S"
+[ "$S" = flash ] || nohup bash /workspace/start_ace.sh > /workspace/ace_boot.log 2>&1 &
+[ "$S" = ace ] || nohup bash /workspace/start_flash.sh > /workspace/flash_boot.log 2>&1 &
+exit 0
+```
+
+`start_ace.sh` is your own script for starting ACE-Step. Save this as `/workspace/start_flash.sh`:
 
 ```bash
 #!/bin/bash
 B=/workspace/acemusic/bin/acemusic
+# The proxy first, so its /healthz can say how far Flash is while it loads.
+FLASH_PROXY_KEY="$(cat /workspace/.flash_proxy_key)" nohup python3 /workspace/flash-proxy.py > /workspace/flash-proxy.log 2>&1 &
 [ -d /root/.local/share/acemusic/runtime ] || "$B" setup -q
 mkdir -p /root/.local/share/acemusic /root/acemusic-songs
 [ -e /root/.local/share/acemusic/models ] || ln -s /workspace/acemusic/models /root/.local/share/acemusic/models
-# Wait (up to 10 min) for ACE-Step, so Flash sizes itself to the GPU memory left.
-for i in $(seq 120); do curl -s -m 2 http://localhost:8000/health >/dev/null && break; sleep 5; done
-ACEMUSIC_LOW_VRAM=1 "$B" service start --gpu-memory-utilization 0.3 \
-  --models /workspace/acemusic/models --out /root/acemusic-songs
-FLASH_PROXY_KEY="$(cat /workspace/.flash_proxy_key)" nohup python3 /workspace/flash-proxy.py > /workspace/flash-proxy.log 2>&1 &
+if [ "${START_SERVICES:-both}" = both ]; then
+  # Wait (up to 10 min) for ACE-Step, so Flash sizes itself to the GPU memory left.
+  for i in $(seq 120); do curl -s -m 2 http://localhost:8000/health >/dev/null && break; sleep 5; done
+  export ACEMUSIC_LOW_VRAM=1
+  SHARE="--gpu-memory-utilization 0.3"
+fi
+"$B" service start $SHARE --models /workspace/acemusic/models --out /root/acemusic-songs
 ```
+
+To choose what starts, set the pod's environment variable `START_SERVICES` to `both`, `ace` or `flash` in RunPod before starting it. On its own, Flash doesn't wait for ACE-Step and uses its normal share of the GPU.
 
 ## When something goes wrong
 

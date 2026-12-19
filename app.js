@@ -16,7 +16,7 @@
   const S = {
     genres: [], tempo: 120, energy: 50, mood: 'cinematic', key: 'minor', root: '', mode: '', arrangement: 'none',
     seed: randSeed(), seedRandom: true, vocals: false, stems: false, split: false, dry: true, length: Lyria.LYRIA.DEFAULT_LENGTH,
-    engine: 'lyria', aceSeconds: Ace.ACE.DURATION.def,
+    engine: 'lyria', aceSeconds: Ace.ACE.DURATION.def, bands: '',
     flashSeconds: Flash.FLASH.DURATION.def, flashLyrics: '',     // Flash: duration and the words it sings (empty = instrumental)
     loraOn: false, loraScale: 1, loraId: Ace.ACE.LORAS[0].id,   // ACE-Step LoRA switch; the pod's real state wins on load
     autoMatch: true,                                            // play a saved clip when the mix matches a past run
@@ -83,6 +83,7 @@
       if (u.engine === 'ace' || u.engine === 'lyria' || u.engine === 'flash') S.engine = u.engine;
       if (Number.isFinite(u.aceSeconds)) S.aceSeconds = aceSecs(u.aceSeconds);
       if (Number.isFinite(u.flashSeconds)) S.flashSeconds = flashSecs(u.flashSeconds);
+      if (typeof u.bands === 'string') S.bands = u.bands.slice(0, 200);
       if (typeof u.flashLyrics === 'string') S.flashLyrics = u.flashLyrics.slice(0, Flash.FLASH.TEXT_MAX);
       for (const k of ['seedRandom', 'vocals', 'stems', 'split', 'dry', 'promptEdited', 'loraOn', 'autoMatch']) if (typeof u[k] === 'boolean') S[k] = u[k];
       if (Number.isFinite(u.loraScale) && u.loraScale >= 0 && u.loraScale <= 1) S.loraScale = u.loraScale;
@@ -662,6 +663,8 @@
 
     $('gen').onclick = generate;
     $('specDl').onclick = downloadSpec;
+    $('bands').value = S.bands || '';
+    $('bands').addEventListener('input', e => { S.bands = e.target.value; saveUI(); });
     $('simGo').onclick = findSimilar;
     $('simCancel').onclick = () => { if (simCtl) simCtl.abort(); };
     $('simList').addEventListener('click', e => { const b = e.target.closest('[data-preview]'); if (b) togglePreview(b); });
@@ -1250,7 +1253,8 @@
     // The Suno spec always uses the Lyria-style sentence, never the ACE-Step tags.
     const text = Mix.soundSpec(IDX, ps(), isAce() ? Mix.composePrompt(IDX, ps()) : $('prompt').value.trim());
     downloadBlob(new Blob([text], { type: 'text/markdown' }), runSlug() + '-loop.songspec.md');
-    setStatus('Song spec downloaded: an instrumental loop for Suno. Hand it to Spec to Suno or Claude.');
+    const bands = Mix.bandList(S.bands);
+    setStatus('Song spec downloaded: an instrumental loop for Suno' + (bands.length ? ', in the style of ' + bands.join(' + ') : '') + '. Hand it to Spec to Suno or Claude.');
   }
 
   /* Songs like this mix: Gemini names songs that already blend the genres (seeds), MusicAtlas finds
@@ -1483,6 +1487,7 @@
     split: ['gp-master splitter', 'Generates one mix (with Lyria, ACE-Step or Flash), then separates drums, bass and “other” in your browser with gp-master, plus vocals when Vocals is on (Lyria, or Flash with lyrics). Costs one generation and the parts line up exactly. Downloads about 60 MB of models the first time (about 125 MB with vocals).'],
     songspec: ['Song spec (loop)', 'Downloads <genres>-loop.songspec.md, a GP Song Tools song spec for a Suno loop (request: sound, loop: true, instrumental: true) with this tempo and, for a major or minor key, the key. Its Sound section is the prompt above with the vocals and the Lyria length wording taken out, up to 500 characters; Notes lists the genres and settings. Open it in Spec to Suno, or give it to Claude. Free: made in your browser, nothing is sent.'],
     similar: ['Songs like this mix', 'Finds released songs that sound like your blend, from two sources. ListenBrainz lists songs tagged with all your genres by the MusicBrainz community (no key needed; the tag may be on the song, its album or its artist). Gemini (with your key, one small text request, not Lyria) names a few real songs that already mix these genres, and MusicAtlas finds songs that sound near each of them. Songs found by both sources, or near more than one seed, come first. Similarity is loose, so treat them as nearby, not exact. Preview loads Spotify’s player (a 30-second clip, or the whole song if you’re signed in to Spotify in this browser), or YouTube’s when there’s no Spotify link; nothing loads until you click. Seed songs MusicAtlas hasn’t analysed yet may need a minute; try again. Blueprint opens GP Blueprint with that song (and its YouTube link) filled in, so you can build a Suno and Mozart AI kit from a real recording of your blend; nothing runs until you press Generate there.'],
+    bands: ['Bands to mash (Suno only)', 'Up to four band or artist names, separated by commas, for the Suno loop spec only. They lead its loop description: one band gives “in the style of …”, more give “a mash-up of the styles of … and …”, and the rest of the description is shortened to stay within Suno’s 500 characters. Suno now accepts band names and leans into their sound (tested with full songs; not yet with loops). Lyria, ACE-Step and Flash prompts never include them. Remembered in this browser.'],
     generate: ['Generate and cost', 'Sends the prompt to the chosen engine. With Lyria the estimate shows the cost before you click, and what your balance would be afterwards. With ACE-Step or Flash there is no per-clip charge and your Lyria balance is left alone; RunPod bills the pod by the hour. Requests run one at a time; Cancel stops the rest.'],
     history: ['History', 'Every run you generate, newest first. Click one to restore its genres, settings, key and seed. ☆ stars a run, the 1–5 stars rate it, and the notes box is for your comments.'],
     autoMatch: ['Auto-play matches', 'When the genres in your mix match a run you’ve already made (same genres, any order), play one of its saved clips straight away. With several matching runs it picks one at random. Only clips stored in this browser count; stems and trims are left out. Untick to turn it off.'],

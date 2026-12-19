@@ -268,7 +268,8 @@
     if (!r || (s.key !== 'major' && s.key !== 'minor')) return '';
     return shortRoot(s.key === 'major' ? r.major : r.minor) + ' ' + s.key;
   }
-  function soundText(s, prompt) {
+  function soundText(s, prompt, max) {
+    max = max || SOUND_MAX;
     let t = String(prompt || '').replace(/\s+/g, ' ').trim();
     t = voiceIn(t) ? setVoice(t, VOICE.off) : t;
     // Any other vocal wording someone typed goes too: a loop here never has vocals.
@@ -280,19 +281,33 @@
     if (!/\binstrumental\b/i.test(t)) t += ', instrumental';
     t += '.';
     // Over the limit: drop whole clauses from the end, keeping "instrumental".
-    while (t.length > SOUND_MAX) {
+    while (t.length > max) {
       const parts = t.replace(/\.$/, '').split(', ').filter(p => !/^instrumental$/i.test(p));
-      if (parts.length < 2) { t = t.slice(0, SOUND_MAX - 15).replace(/[\s,.]+\S*$/, '') + ', instrumental.'; break; }
+      if (parts.length < 2) { t = t.slice(0, max - 15).replace(/[\s,.]+\S*$/, '') + ', instrumental.'; break; }
       parts.pop(); t = parts.join(', ') + ', instrumental.';
     }
     return t;
   }
   // Frontmatter values are quoted only when the format needs it (starts with a quote/bracket, or has ": " / " #").
   const fmVal = v => { v = String(v); return /^["'[{]|: | #/.test(v) ? '"' + v.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"' : v; };
+  /* Band names to mash, for Suno only (Suno accepts a band name since about December 2026; Lyria
+     prompts never name artists). "A, B" / "A + B" / "A; B" → up to 4 names ("and" and "&" stay inside a name). */
+  function bandList(text) {
+    return String(text || '').split(/\s*[,+;]\s*/).map(b => b.replace(/\s+/g, ' ').trim().slice(0, 60))
+      .filter(Boolean).filter((b, i, a) => a.findIndex(x => x.toLowerCase() === b.toLowerCase()) === i).slice(0, 4);
+  }
+  function bandClause(bands) {
+    const b = Array.isArray(bands) ? bands : bandList(bands);
+    if (!b.length) return '';
+    if (b.length === 1) return 'in the style of ' + b[0];
+    return 'a mash-up of the styles of ' + b.slice(0, -1).join(', ') + ' and ' + b[b.length - 1];
+  }
   function soundSpec(idx, s, prompt, now) {
     const gs = (s.genres || []).map(id => idx.byId[id]).filter(Boolean);
     const title = (gs.map(g => g.name).join(' + ') + ' loop').slice(0, 256);
-    const sound = soundText(s, prompt || composePrompt(idx, s));
+    const bands = bandList(s.bands), clause = bandClause(bands);
+    const body = soundText(s, prompt || composePrompt(idx, s), clause ? SOUND_MAX - clause.length - 2 : SOUND_MAX);
+    const sound = clause ? clause + ', ' + body.charAt(0).toLowerCase() + body.slice(1) : body;
     const key = specKey(s), d = now || new Date();
     const kl = keyLabel(s.key, s.root, s.mode);
     const set = [['schema_version', 1], ['request', 'sound'], ['title', title], ['bpm', Math.round(s.tempo)], ['key', key],
@@ -305,6 +320,7 @@
       'Mood: ' + (s.mood || 'cinematic') + ' · Energy: ' + energyWord(s.energy) + ' · Tempo: ' + Math.round(s.tempo) + ' BPM'
         + ' · Key: ' + (kl || KEY_FEELS[s.key] || 'any') + (ARRANGEMENTS[s.arrangement] ? ' · Arrangement: ' + ARRANGEMENTS[s.arrangement] : ''),
       'Instrumental loop: no vocals.'];
+    if (bands.length) notes.push('Bands named for Suno: ' + bands.join(', ') + '. Not used for Lyria.');
     const sec = h => '## ' + h + '\n\n\n';
     return '---\n' + set.map(([k, v]) => k + ': ' + (v === '' ? '' : fmVal(v))).join('\n') + '\n---\n\n# Song spec\n\n'
       + ['Idea', 'Idea structure', 'Reference (never send to Suno)', 'Analysis', 'Style', 'Negative style', 'Structure', 'Stems', 'Lyrics'].map(sec).join('')
@@ -317,7 +333,7 @@
   }
 
   const api = { MOODS, KEY_FEELS, KEY_ROOTS, MODES, keyClause, keyLabel, ARRANGEMENTS, STEM_ROLES, VOCAL_ROLE, VOICE, rolesFor, vocalStyle, setVoice, voiceIn, energyWord, index, bpmGap, pairClash, mixClash,
-    clashWeight, setK: k => { K = k; }, rng, surprise, defaultTempo, instrumentsFor, composePrompt, aceTags, aceRolePrompt, specKey, rolePromptFrom, soundText, soundSpec, slug };
+    clashWeight, setK: k => { K = k; }, rng, surprise, defaultTempo, instrumentsFor, composePrompt, aceTags, aceRolePrompt, specKey, rolePromptFrom, soundText, soundSpec, bandList, bandClause, slug };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Mix = api;
 })(typeof self !== 'undefined' ? self : this);

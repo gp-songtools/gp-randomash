@@ -15,7 +15,7 @@ Run everything below in a terminal on the pod (RunPod: your pod → **Connect** 
   - Next to ACE-Step on the same pod, a **48 GB** card (A6000, L40S, A100) has room for both.
   - On a **24 GB** card (RTX 4090, A5000), use one engine at a time: stop ACE-Step's API server while you use Flash, or give Flash its own pod.
 - **Disk.** About 10 GB for Flash's models, plus room for songs. Put them on the `/workspace` volume, which survives pod restarts; the rest of the container doesn't.
-  - Check what's free first: `df -h /workspace` and `du -sh /workspace/* | sort -h`. Plan on **about 20 GB free** (models, the program, and room for songs).
+  - Check what's free first: `df -h /workspace` and `du -sh /workspace/* | sort -h`. Plan on **about 12 GB free** for the models; the program (about 9 GB) and songs go on the container disk.
   - If it's short, grow the network volume in RunPod (**Storage → your volume → Edit**). Volumes can grow but never shrink, and you pay per GB per month.
 - **Port.** ACE-Step's API already uses port 8001 on the pod, so the proxy uses **8002**.
 
@@ -46,14 +46,15 @@ After a pod reset, `acemusic setup` rebuilds the Python environment; the models 
 ## 3. Start Flash
 
 ```bash
-acemusic service start --models /workspace/acemusic/models --out /workspace/acemusic/songs
+acemusic service start --models /workspace/acemusic/models --out /root/acemusic-songs
 ```
 
+- **Keep `--out` on the container disk (`/root/acemusic-songs`), not on `/workspace`.** Flash saves every step of a song to its output folder, and on a RunPod network volume each save takes about 20 seconds: a 1-minute song took over 10 minutes. On the container disk the same song took 28 seconds. Songs there are lost when the pod resets, which doesn't matter, because Randomash downloads each mp3 when it's done.
 - **The first start compiles the language model for your GPU**, which takes about 5–20 minutes; later starts take one to two minutes.
 - **Next to a running ACE-Step**, the default start fails: Flash's language model asks for 60% of the card. Start ACE-Step first, then Flash with a smaller share:
 
   ```bash
-  ACEMUSIC_LOW_VRAM=1 acemusic service start --gpu-memory-utilization 0.3 --models /workspace/acemusic/models --out /workspace/acemusic/songs
+  ACEMUSIC_LOW_VRAM=1 acemusic service start --gpu-memory-utilization 0.3 --models /workspace/acemusic/models --out /root/acemusic-songs
   ```
 
   On a 32 GB RTX PRO 4500 this fits: ACE-Step (xl-turbo) about 14 GB, Flash about 10.6 GB, 24.7 GB used in all.
@@ -116,12 +117,12 @@ Run steps 3 and 4 again; the key file is kept. Or save these lines as `/workspac
 #!/bin/bash
 B=/workspace/acemusic/bin/acemusic
 [ -d /root/.local/share/acemusic/runtime ] || "$B" setup -q
-mkdir -p /root/.local/share/acemusic
+mkdir -p /root/.local/share/acemusic /root/acemusic-songs
 [ -e /root/.local/share/acemusic/models ] || ln -s /workspace/acemusic/models /root/.local/share/acemusic/models
 # Wait (up to 10 min) for ACE-Step, so Flash sizes itself to the GPU memory left.
 for i in $(seq 120); do curl -s -m 2 http://localhost:8000/health >/dev/null && break; sleep 5; done
 ACEMUSIC_LOW_VRAM=1 "$B" service start --gpu-memory-utilization 0.3 \
-  --models /workspace/acemusic/models --out /workspace/acemusic/songs
+  --models /workspace/acemusic/models --out /root/acemusic-songs
 FLASH_PROXY_KEY="$(cat /workspace/.flash_proxy_key)" nohup python3 /workspace/flash-proxy.py > /workspace/flash-proxy.log 2>&1 &
 ```
 

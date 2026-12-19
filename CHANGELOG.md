@@ -14,7 +14,7 @@ All notable changes to Randomash, newest first. The app has no version numbers, 
 ### Changed
 
 - **Check Flash** now shows what Flash reports about itself: ready, warming up (the first start can take up to 20 minutes) or models failed to load, plus its precision and backends, and "busy" while a song is being made.
-- The Flash pod guide now covers running Flash next to ACE-Step on one GPU, keeping its models on `/workspace`, and a start script for pod restarts.
+- The Flash pod guide now covers running Flash next to ACE-Step on one GPU, keeping its models on `/workspace`, and a start script for pod restarts. It also keeps Flash's song files off the network volume: saving there made a 1-minute song take over 10 minutes instead of about 30 seconds.
 - ACE-Step stays as it was, beside Flash. The Vocals tick now also shows for Flash (and still hides for ACE-Step).
 
 ## 2026-12-16 — Heard before

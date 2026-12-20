@@ -981,7 +981,7 @@
     if (isL4()) {
       $('result').innerHTML = calls.map(c => `
       <div><b>${esc(c.label)}</b>
-      <pre class="reqbox">${esc(`POST ${Lyria.LYRIA.API}interactions\nx-goog-api-key: ••••\nApi-Revision: ${Lyria.LYRIA.API_REVISION}\n\n${JSON.stringify(Lyria.requestBody4(c.prompt, c.fromMix ? '<the full mix’s interaction id>' : undefined), null, 2)}`)}</pre></div>`).join('')
+      <pre class="reqbox">${esc(`POST ${Lyria.LYRIA.API}interactions\nx-goog-api-key: ••••\n\n${JSON.stringify(Lyria.requestBody4(c.prompt, c.fromMix ? '<the full mix’s interaction id>' : undefined), null, 2)}`)}</pre></div>`).join('')
         + '<p class="hint">Each request answers at once with an interaction id; the page then asks <code>GET interactions/{id}</code> every 5 seconds until the song is ready.'
         + (calls.some(c => c.fromMix) ? ' Each part is an edit of the full mix (<code>previous_interaction_id</code>), so it lines up with it.' : '') + '</p>'
         + (mode === 'mix+split' ? '<p class="hint">Then the mix would be split into drums, bass and other by gp-master in this browser.</p>' : '');

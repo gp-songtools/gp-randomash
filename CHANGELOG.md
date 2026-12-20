@@ -2,6 +2,12 @@
 
 All notable changes to Randomash, newest first. The app has no version numbers, so entries are grouped by date.
 
+## 2026-12-20
+
+### Fixed
+
+- **Lyria 4 songs** failed straight away with "Network error while starting the Lyria 4 song: Failed to fetch". The browser blocked the request before it was sent, so nothing was made or charged. Lyria 4 now works from the page.
+
 ## 2026-12-19 — Flash engine, Lyria 4
 
 ### Added

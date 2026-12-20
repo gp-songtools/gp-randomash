@@ -24,7 +24,7 @@
     TIMEOUT_MS: 180000,
     SEND_SEED: true,                        // dropped automatically if the API rejects the seed field
     // Lyria 4: POST /interactions starts a song (never retried: each one is billed), GET polls it.
-    API_REVISION: '2026-05-20',
+    // No Api-Revision header: Google's CORS check refuses it from a browser (seen 2026-12-20), so the request is never sent.
     MIME4: 'audio/mp3',                     // the live API refuses 'audio/mpeg' (seen 2026-12-19), whatever the docs show
     POLL_MS: 5000,
     MAX_WAIT_MS: 15 * 60 * 1000
@@ -192,7 +192,7 @@
   async function generate4(opts) {
     if (!opts.key) throw new LyriaError('Add your Gemini API key first.');
     const say = opts.onStatus || (() => {});
-    const headers = { 'Content-Type': 'application/json', 'x-goog-api-key': opts.key, 'Api-Revision': LYRIA.API_REVISION };
+    const headers = { 'Content-Type': 'application/json', 'x-goog-api-key': opts.key };
     let res, data;
     try {
       res = await fetch(LYRIA.API + 'interactions', { method: 'POST', signal: opts.signal, headers, body: JSON.stringify(requestBody4(opts.prompt, opts.previousId)) });
@@ -221,7 +221,7 @@
       try { await sleepOrAbort(LYRIA.POLL_MS, opts.signal); } catch (_) { await cancel(); throw new LyriaError('Cancelled.'); }
       let j;
       try {
-        const r = await fetch(LYRIA.API + 'interactions/' + encodeURIComponent(id), { headers: { 'x-goog-api-key': opts.key, 'Api-Revision': LYRIA.API_REVISION }, signal: opts.signal });
+        const r = await fetch(LYRIA.API + 'interactions/' + encodeURIComponent(id), { headers: { 'x-goog-api-key': opts.key }, signal: opts.signal });
         j = await r.json().catch(() => null);
         if (!r.ok || !j) { if (TRANSIENT.has(r.status) && ++errs <= LYRIA.MAX_RETRIES) continue; throw new LyriaError(apiMessage(r.status, j) + ' (while checking the song)', { status: r.status }); }
       } catch (e) {

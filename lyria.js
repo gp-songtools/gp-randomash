@@ -27,7 +27,8 @@
     // No Api-Revision header: Google's CORS check refuses it from a browser (seen 2026-12-20), so the request is never sent.
     MIME4: 'audio/mp3',                     // the live API refuses 'audio/mpeg' (seen 2026-12-19), whatever the docs show
     POLL_MS: 5000,
-    MAX_WAIT_MS: 15 * 60 * 1000
+    MAX_WAIT_MS: 15 * 60 * 1000,
+    KEEP_DAYS: 55                           // Google keeps a Lyria 4 interaction this long (paid tier); after that previous_interaction_id fails
   };
 
   class LyriaError extends Error {
@@ -186,6 +187,27 @@
     }
     return out;
   }
+  /* Section names from a Lyria 4 song plan (the text that comes back with the audio), for the Edit chips. Loose on purpose:
+     bracketed labels ([Verse 2], [Chorus - Full Band]) and lines that start with a section word, with or without
+     numbers or times ("Verse 2 (0:40-1:10)", "0:00 Intro"). Returns up to 24 unique names in order of appearance. */
+  const SECTION_RE = /^(?:(?:final|last|first|second|third|double|big)\s+)?(intro|verse|pre-?chorus|post-?chorus|chorus|bridge|outro|hook|drop|breakdown|interlude|solo|instrumental|refrain|build-?up|build)(?:\s*(\d{1,2}))?\b/i;
+  function sectionNames(text) {
+    const out = [], seen = new Set();
+    const add = raw => {
+      const t = String(raw).replace(/[*_#`]/g, ' ').replace(/\(?\d{1,2}:\d{2}\)?(\s*[-–—to]+\s*\(?\d{1,2}:\d{2}\)?)?/g, ' ')
+        .replace(/\s+[-–—:].*$/, '').replace(/\s+/g, ' ').trim();
+      const m = SECTION_RE.exec(t);
+      if (!m) return;
+      const name = t.slice(0, m[0].length).replace(/\s+/g, ' ').replace(/^./, c => c.toUpperCase()), k = name.toLowerCase();
+      if (!seen.has(k) && out.length < 24) { seen.add(k); out.push(name); }
+    };
+    for (const line of String(text || '').split('\n')) {
+      const br = line.match(/\[[^\]\n]{1,60}\]/g);
+      if (br) { br.forEach(b => add(b.slice(1, -1))); continue; }
+      add(line.replace(/^[\s>*#\-•\d.)]+(?=\D)/, m => /\d/.test(m) && !/^\s*\d+[.)]\s*$/.test(m) ? m : '').trim());
+    }
+    return out;
+  }
   const BLOCK_CODES = new Set(['prohibited_content', 'recitation', 'safety', 'blocklist', 'content_blocked']);
   /* Generate one Lyria 4 song, or an edit of one (opts.previousId). The start request is sent once; polls retry.
      opts: { key, prompt, previousId, signal, onStatus(text) }. Returns { bytes, mime, text, id, seedSent: false, model }. */
@@ -256,7 +278,7 @@
     vocals: 'Isolate only the vocals.'
   };
 
-  const api = { LYRIA, LyriaError, generate, generate4, requestBody, requestBody4, parseResponse, parseInteraction, ISOLATE, extFor, lengthOf, modelFor };
+  const api = { LYRIA, LyriaError, generate, generate4, requestBody, requestBody4, parseResponse, parseInteraction, sectionNames, ISOLATE, extFor, lengthOf, modelFor };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Lyria = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -20,7 +20,7 @@ button.ghost:hover,.ghost:hover{border-color:var(--ac)}
 button.link{background:none;border:0;color:var(--ac);padding:0;font-weight:600;text-decoration:underline}
 button.small,.small{font-size:.85rem;padding:4px 10px}
 button:disabled{opacity:.5;cursor:not-allowed}
-button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible,.chip:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible,.chip:focus-visible,.secchip:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 input[type=text],input[type=password],input[type=number],input[type=search],select,textarea{background:var(--card);border:1px solid var(--ln);border-radius:8px;padding:8px 10px;width:100%;min-width:0}
 textarea{resize:vertical;line-height:1.5}
 input[type=range]{width:100%;accent-color:var(--ac)}
@@ -396,3 +396,21 @@ details.cors summary { cursor: pointer; font-weight: 600; }
 .flash-lyrics { margin: 4px 0 0 26px; }
 .flash-lyrics textarea { width: 100%; max-width: 100%; box-sizing: border-box; min-height: 9em; resize: vertical; }
 @media (max-width: 480px) { .flash-lyrics { margin-left: 0; } }
+
+/* Lyria 4 edit: panel, section chips, versions in History */
+.editcard{margin-top:16px;padding:14px 16px}
+.editcard textarea{margin-top:6px;resize:vertical}
+.editstart,.editsecs,.editparams{margin-top:6px}
+.editparams label{display:inline-flex;align-items:center;gap:6px;font-size:.88rem;color:var(--mut)}
+.editparams input{width:6.5em;padding:5px 8px}
+.editparams input[type=number]{width:5.5em}
+.secchip{border:1px solid transparent;background:var(--chip);color:var(--ink);border-radius:999px;padding:3px 10px;font-weight:500;font-size:.85rem}
+.secchip:hover{border-color:var(--ac)}
+.secchip:disabled{opacity:.5;cursor:default}
+.editstems{margin-top:14px;border-top:1px solid var(--ln);padding-top:10px}
+.editcard .cost{flex:1;min-width:12em}
+.edbtn{margin-top:6px}
+.vtag{display:inline-block;font-size:.72rem;font-weight:700;border:1px solid var(--ac);color:var(--ac);border-radius:999px;padding:0 7px;margin-right:6px}
+.hrun .versions{list-style:none;margin:8px 0 0;padding:0 0 0 12px;border-left:2px solid var(--ln);display:flex;flex-direction:column;gap:8px}
+.hrun .versions .hrun{background:var(--bg)}
+.hrun .vnote{color:var(--mut);font-size:.8rem;margin:2px 0 0}

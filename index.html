@@ -260,6 +260,45 @@
     <div id="result"></div>
   </section>
 
+  <section class="card editcard" id="editCard" aria-labelledby="editTitle" hidden>
+    <div class="row"><h2 id="editTitle" tabindex="-1">Edit a Lyria 4 song <button type="button" class="info" data-info="edit"></button></h2><span class="spacer"></span><button type="button" class="ghost small" id="editClose">Close</button></div>
+    <p class="hint" id="editFor"></p>
+    <div class="label-line"><span class="lbl">Quick starters</span> <button type="button" class="info" data-info="editStarters"></button></div>
+    <div class="row editstart" id="editStarters" role="group" aria-label="Quick starters">
+      <button type="button" class="ghost small" data-tpl="replace">Replace a part</button>
+      <button type="button" class="ghost small" data-tpl="extend">Extend the end</button>
+      <button type="button" class="ghost small" data-tpl="intro">Add an intro</button>
+      <button type="button" class="ghost small" data-tpl="lyrics">Change lyrics</button>
+      <button type="button" class="ghost small" data-tpl="restyle">Restyle</button>
+    </div>
+    <div class="row editparams" id="editParams" hidden>
+      <span class="row" id="editTimesRow" hidden>
+        <label>From <input type="text" id="editFrom" name="editFrom" value="0:40" inputmode="numeric" placeholder="0:40" maxlength="6" aria-label="Replace from (M:SS)"></label>
+        <label>to <input type="text" id="editTo" name="editTo" value="0:55" inputmode="numeric" placeholder="0:55" maxlength="6" aria-label="Replace to (M:SS)"></label>
+        <button type="button" class="info" data-info="editTimes"></button>
+      </span>
+      <span class="row" id="editSecsRow" hidden>
+        <label>Extend by <input type="number" id="editSecs" name="editSecs" value="30" min="5" max="300" step="5" aria-label="Extend by seconds"> s</label>
+        <button type="button" class="info" data-info="editSecs"></button>
+      </span>
+    </div>
+    <div class="label-line" id="editSecLine" hidden><span class="lbl">Sections in this song</span> <button type="button" class="info" data-info="editSections"></button></div>
+    <div class="row editsecs" id="editSections" role="group" aria-label="Sections in this song" hidden></div>
+    <div class="label-line"><label class="lbl" for="editText">What to change</label> <button type="button" class="info" data-info="editText"></button></div>
+    <textarea id="editText" name="editText" rows="4" maxlength="1500" placeholder="Describe the change in your own words, or pick a starter above."></textarea>
+    <p class="hint" id="editNote"></p>
+    <div class="row" style="margin-top:8px">
+      <button type="button" class="btn-go" id="editSend">Send edit</button><button type="button" class="ghost" id="editCancel">Cancel</button><button type="button" class="info" data-info="editSend"></button>
+      <span class="cost" id="editCost"></span>
+    </div>
+    <div class="status" id="editStatus" role="status" aria-live="polite"></div>
+    <div id="editOut"></div>
+    <div class="editstems">
+      <div class="row"><button type="button" class="ghost" id="editStems">Stems from this version</button><button type="button" class="info" data-info="editStems"></button></div>
+      <p class="hint" id="editStemsNote"></p>
+    </div>
+  </section>
+
   <section class="card similar" id="similarCard" aria-labelledby="similar-title">
     <div class="row"><h2 class="section-title" id="similar-title">Songs like this mix</h2> <button type="button" class="info" data-info="similar"></button></div>
     <p class="hint">Two sources: ListenBrainz lists songs tagged with all your genres; Gemini names real songs that already blend them and MusicAtlas finds released songs near those. Preview plays Spotify’s 30-second clip (the full song if you’re signed in to Spotify). Uses one small Gemini text request with your key, not Lyria; without a key you get the ListenBrainz list only.</p>

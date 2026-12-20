@@ -150,6 +150,16 @@ The text is editable. Once you edit it, a badge changes from *live* to *edited* 
 
 **History** (right-hand panel on wide screens, below the main column on phones). Past runs are listed newest first, each with a ☆ star toggle, a 1–5 rating, the genres, time, mood, tempo, mode and seed. **★ only** filters the list to starred runs. Clicking a run restores its genres, controls, seed (locked) and any edited prompt, ready to tweak and regenerate. **Clips, prompt and notes** expands the run's players, its exact prompt and a notes box. **Export history.json** and **Import** move history between browsers; audio stays in the browser where it was made.
 
+## Edit a Lyria 4 song
+
+Every Lyria 4 song has an **Edit** button, in History and under the current result. It opens an edit panel for that version: type what to change in plain English, or start from **Replace a part**, **Extend the end**, **Add an intro**, **Change lyrics** or **Restyle** (the starters fill the box with wording you can edit). If the song's plan names its sections, they show as chips; click one to put its name in the text. Lyria 4 keeps what you didn't ask to change and returns a new song.
+
+- **Cost**: $0.10 per edit, shown before you send. It comes off the balance estimate when the edit succeeds. With Dry run on, the request is shown and nothing is sent.
+- **55 days**: Google keeps a Lyria 4 song for 55 days from when that version was made. After that, Edit is greyed out with a note.
+- **Versions**: edits are grouped under the original in History (v1 = original, then v2, v3…). You can edit any version, which branches from it. Deleting the original keeps its versions together.
+- **Stems from this version**: in the panel, isolate drums, bass, chords and pads, melody (and vocals if the song has them) from that exact version, $0.10 each.
+- Only Lyria 4 songs can be edited, not Lyria 3, ACE-Step or Flash runs. The request is never retried automatically, so a network error can't double-charge you.
+
 ## Where files go
 
 Every run is stored in this browser's IndexedDB: the history entry plus the audio. Clips are always available from the download links.

@@ -789,6 +789,7 @@
     $('history').addEventListener('click', onHistoryClick);
     $('history').addEventListener('change', onHistoryChange);
     $('history').addEventListener('toggle', onHistoryToggle, true);
+    wireEdit();
   }
 
   // ---------- output folder ----------
@@ -833,6 +834,7 @@
     $('cancel').hidden = !on;
     $('surprise').disabled = on;
     renderLora();   // the LoRA switch is locked while a run is going, so it always shows what was sent
+    renderEdit();
   }
 
   async function generate() {
@@ -932,6 +934,7 @@
       if (mode === 'mix+split' && run.files.length) await splitRun(run, out);
       if (run.files.length) {
         await Store.putRun(run);
+        addEditButton(run);
         setStatus(`Done: ${run.files.length} file${run.files.length > 1 ? 's' : ''} saved${Store.folderName() ? ' to ' + Store.folderName() + '/output/' + id : ' in this browser'}.` + (run.seedSent ? '' : run.model === 'lyria-4' ? ' Lyria 4 has no seed, so this run cannot be reproduced exactly.' : ' Note: the model did not accept a seed, so this run cannot be reproduced exactly.'));
       } else {
         out.card.hidden = true;
@@ -1369,34 +1372,53 @@
   }
 
   // ---------- history ----------
-  async function renderHistory() {
-    let runs = [];
-    try { runs = await Store.allRuns(); } catch (e) { $('histEmpty').textContent = 'History is unavailable in this browser mode: ' + e.message; return; }
-    if ($('starOnly').checked) runs = runs.filter(r => r.starred);
-    $('histEmpty').hidden = runs.length > 0;
-    $('history').innerHTML = runs.map(r => {
-      const when = new Date(r.timestamp);
-      const sl = r.sliders || {};
-      return `<li class="hrun${r.id === currentRunId ? ' cur' : ''}" data-id="${esc(r.id)}">
+  /* History groups: an edited song's versions sit under the original (v1). Runs share a group by `rootRun` (the
+     original's id); the original comes first, then versions by number. If the original was deleted, the lowest
+     surviving version heads the group. Groups are ordered by their head's time, newest first. */
+  function groupRuns(runs) {
+    const m = new Map();
+    for (const r of runs) { const k = r.rootRun || r.id; if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
+    const groups = [...m.entries()].map(([k, mem]) => mem.sort((a, b) =>
+      (a.id === k ? -1 : b.id === k ? 1 : 0) || (a.version || 1) - (b.version || 1) || a.timestamp.localeCompare(b.timestamp)));
+    return groups.sort((a, b) => b[0].timestamp.localeCompare(a[0].timestamp));
+  }
+  const editLabel = r => 'edit: ' + (r.editPrompt || '').replace(/\s+/g, ' ').trim().slice(0, 60) + ((r.editPrompt || '').trim().length > 60 ? '…' : '');
+  function historyItem(r, kids) {
+    const when = new Date(r.timestamp), sl = r.sliders || {}, files = (r.files || []).length, es = editState(r);
+    const isEdit = !!r.editOf, hasKids = kids.length > 0;
+    const vtag = isEdit || hasKids ? `<span class="vtag">v${r.version || 1}</span>` : '';
+    const head = isEdit ? esc(editLabel(r)) : esc((r.genreNames || r.genres || []).join(' + '));
+    return `<li class="hrun${r.id === currentRunId ? ' cur' : ''}" data-id="${esc(r.id)}">
         <div class="h1">
           <button type="button" class="star${r.starred ? ' on' : ''}" data-act="star" aria-pressed="${!!r.starred}" aria-label="Star">${r.starred ? '★' : '☆'}</button>
           <button type="button" class="main" data-act="restore" title="Restore these genres and settings">
-            <span class="gn">${esc((r.genreNames || r.genres || []).join(' + '))}</span>
+            <span class="gn">${vtag}${head}</span>
             <span class="meta">${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${esc(sl.mood || '')} · ${sl.tempo || '?'} BPM${(() => { const k = Mix.keyLabel(sl.key, sl.root, sl.mode); return k ? ' · ' + esc(k) : ''; })()} · ${r.engine === 'flash' ? 'Flash · ' + clock(r.durationSec || 0) + (r.vocals ? ' · vocals' : '') : r.engine === 'ace' ? 'ACE-Step · ' + clock(r.durationSec || 0) + (r.lora && r.lora.on ? ' · LoRA ' + esc(r.lora.name) + ' ' + (+r.lora.scale).toFixed(2) : '') :(r.length === 'song4' ? 'Lyria 4 song' : r.length === 'full' ? 'song' : 'clip') + (r.vocals ? ' · vocals' : '')} ·${esc(r.mode || 'mix')} · seed ${r.seed}${r.seedSent === false ? ' (not sent)' : ''}</span>
           </button>
         </div>
+        ${hasKids ? `<p class="vnote">${isEdit ? 'The original was deleted. ' : ''}${kids.length + 1} versions of this song. <button type="button" class="info" data-info="editVersions"></button></p>` : ''}
         <div class="row" style="margin-top:4px">
           <span class="rate" role="group" aria-label="Rating">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-act="rate" data-n="${n}" class="${n <= (r.rating || 0) ? 'on' : ''}" aria-label="${n} star${n > 1 ? 's' : ''}">★</button>`).join('')}</span>
-          <span class="spacer"></span><span class="meta hint" style="margin:0">${(r.files || []).length} file${(r.files || []).length === 1 ? '' : 's'}</span>
+          ${es ? `<button type="button" class="ghost small" data-act="edit"${es.ok ? '' : ' disabled'}${es.ok ? '' : ` title="${esc(es.reason)}"`}>Edit</button><button type="button" class="info" data-info="editBtn"></button>` : ''}
+          <span class="spacer"></span><span class="meta hint" style="margin:0">${files} file${files === 1 ? '' : 's'}</span>
         </div>
+        ${es && !es.ok ? `<p class="vnote">${esc(es.reason)}</p>` : ''}
         <details><summary>Clips, prompt and notes</summary>
           <div class="clips" data-clips></div>
-          <p class="ptxt">${esc(r.prompt || '')}</p>
+          <p class="ptxt">${esc(isEdit ? 'Edit instruction: ' + r.editPrompt : r.prompt || '')}</p>
           <textarea rows="2" data-act="notes" placeholder="Notes">${esc(r.notes || '')}</textarea>
           <div class="acts"><button type="button" class="ghost small" data-act="restore">Restore</button><button type="button" class="ghost small" data-act="delete">Delete</button></div>
         </details>
+        ${hasKids ? `<ol class="versions">${kids.map(k => historyItem(k, [])).join('')}</ol>` : ''}
       </li>`;
-    }).join('');
+  }
+  async function renderHistory() {
+    let runs = [];
+    try { runs = await Store.allRuns(); } catch (e) { $('histEmpty').textContent = 'History is unavailable in this browser mode: ' + e.message; return; }
+    let groups = groupRuns(runs);
+    if ($('starOnly').checked) groups = groups.filter(g => g.some(r => r.starred));
+    $('histEmpty').hidden = groups.length > 0;
+    $('history').innerHTML = groups.map(g => historyItem(g[0], g.slice(1))).join('');
   }
 
   async function updateRun(id, fn) { const r = await Store.getRun(id); if (!r) return; fn(r); await Store.putRun(r); return r; }
@@ -1407,6 +1429,7 @@
     const id = li.dataset.id, act = b.dataset.act;
     if (act === 'star') { await updateRun(id, r => r.starred = !r.starred); renderHistory(); }
     else if (act === 'rate') { const n = +b.dataset.n; await updateRun(id, r => r.rating = r.rating === n ? 0 : n); renderHistory(); }
+    else if (act === 'edit') openEdit(id);
     else if (act === 'restore') restoreRun(await Store.getRun(id));
     else if (act === 'delete') { if (confirm('Delete this run and its clips from this browser? Files already written to your output folder are kept.')) { await Store.deleteRun(id); renderHistory(); } }
   }
@@ -1465,6 +1488,211 @@
     applyStateToControls(); renderAll(); renderHistory();
     setStatus(`Restored ${r.genreNames ? r.genreNames.join(' + ') : 'run'} with seed ${r.seed} locked. Tweak and generate again.`);
     document.querySelector('.mixbar').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    if (r.editOf) showRunInResult(r);                                 // an edited version: select it (its player and Edit button), no auto-play
+  }
+
+  // ---------- Lyria 4 edit ----------
+  /* An edit is a new Lyria 4 request that points at an earlier song (previous_interaction_id) and says what to change;
+     Lyria keeps the rest. Each edit is its own run: `editOf` (the run it came from), `rootRun` (the original's id),
+     `version` (original = 1, next free number in the group) and `editPrompt` (the instruction). Google keeps an
+     interaction 55 days, counted from that version's own time. $0.10 per edit, charged on success like any Lyria run. */
+  const edit = { run: null, tpl: '', tplFor: '' };
+  const EDIT_UNIT = () => Lyria.LYRIA.LENGTHS.song4.costUsd;
+  function editState(r) {
+    if (!r || r.engine === 'ace' || r.engine === 'flash' || r.length !== 'song4') return null;   // Lyria 3, ACE-Step and Flash can't be edited
+    const days = Lyria.LYRIA.KEEP_DAYS, id = r.lyriaIds && r.lyriaIds.mix;
+    if (!id) return { ok: false, reason: `This song has no saved Google id, so it can't be edited. (Google keeps Lyria 4 songs for ${days} days.)` };
+    const left = days - (Date.now() - Date.parse(r.timestamp)) / 864e5;
+    if (!(left > 0)) return { ok: false, reason: `Google keeps Lyria 4 songs for ${days} days, so this one can no longer be edited.` };
+    return { ok: true, left: Math.ceil(left) };
+  }
+  // The "Edit" button under the current result (a new song, an edit, or a restored version).
+  function addEditButton(run) {
+    const old = $('result').querySelector('.edbtn'); if (old) old.remove();
+    const es = editState(run); if (!es) return;
+    const d = document.createElement('div'); d.className = 'edbtn';
+    d.innerHTML = `<div class="row"><button type="button" class="ghost small" data-edit-run="${esc(run.id)}"${es.ok ? '' : ' disabled'}>Edit this song${run.version > 1 ? ' (v' + run.version + ')' : ''}</button><button type="button" class="info" data-info="editBtn"></button></div>`
+      + (es.ok ? '' : `<p class="hint">${esc(es.reason)}</p>`);
+    $('result').appendChild(d);
+  }
+  // Show a saved run in the result card: its players and Edit button (used when restoring a version and for stems).
+  async function showRunInResult(run) {
+    const out = startResult(run, true);
+    currentRunId = run.id;
+    if (run.editOf) $('resultTitle').textContent = run.genreNames.join(' + ') + ' · v' + (run.version || 2);
+    for (const f of run.files || []) {
+      const blob = await Store.getAudio(run.id, f.role);
+      if (blob) out.clips.appendChild(player(blob, f, run));
+    }
+    if (run.modelText) out.meta.insertAdjacentHTML('beforeend', `<details class="modeltext"><summary>Song plan and model note</summary><div>${esc(run.modelText)}</div></details>`);
+    addEditButton(run); renderHistory();
+    return out;
+  }
+  async function openEdit(id) {
+    const run = await Store.getRun(id), es = editState(run);
+    if (!es || !es.ok) return;
+    edit.run = run; edit.tpl = ''; edit.tplFor = '';
+    const when = new Date(run.timestamp);
+    $('editFor').textContent = `Editing ${(run.genreNames || run.genres || []).join(' + ')} · v${run.version || 1} · made ${when.toLocaleDateString()}. Google keeps it for ${es.left} more day${es.left === 1 ? '' : 's'}. The edit is added to History as the next version, under the original.`;
+    const names = Lyria.sectionNames(run.modelText);
+    $('editSections').innerHTML = names.map(n => `<button type="button" class="secchip" data-sec="${esc(n)}">${esc(n)}</button>`).join('');
+    $('editSections').hidden = $('editSecLine').hidden = !names.length;
+    $('editText').value = ''; $('editParams').hidden = $('editTimesRow').hidden = $('editSecsRow').hidden = true;
+    $('editOut').innerHTML = ''; setStatus('', null, 'editStatus');
+    $('editCard').hidden = false;
+    renderEdit();
+    $('editCard').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    $('editText').focus({ preventScroll: true });
+  }
+  function closeEdit() { if (abortCtl && busy) return; $('editCard').hidden = true; edit.run = null; }
+  function editSay(text, kind) { setStatus(text, kind); setStatus(text, kind, 'editStatus'); }
+  function editStemRoles(run) {
+    return Mix.rolesFor({ vocals: run.vocals === true }).filter(r => !(run.files || []).some(f => f.role === r.id));
+  }
+  function renderEdit() {
+    const card = $('editCard');
+    if (!card || card.hidden || !edit.run) return;
+    const empty = !$('editText').value.trim(), unit = EDIT_UNIT(), left = balLeft();
+    $('editSend').disabled = busy || empty;
+    $('editNote').textContent = empty ? 'Write what to change (or pick a starter) to enable Send edit.' : '';
+    $('editCost').textContent = S.dry ? `Dry run: nothing is sent. A live edit costs ${money(unit)}.`
+      : `Cost: ${money(unit)} per edit${left != null ? ` · balance leaves about ${money(left - unit)}` : ''}`;
+    $('editCancel').textContent = busy ? 'Cancel' : 'Close';
+    card.querySelectorAll('[data-tpl],[data-sec]').forEach(b => b.disabled = busy);
+    const roles = editStemRoles(edit.run), n = roles.length;
+    $('editStems').disabled = busy || !n;
+    $('editStems').textContent = n ? `Stems from this version (${n} × ${money(unit)} = ${money(n * unit)})` : 'Stems from this version';
+    $('editStemsNote').textContent = n ? `Isolates ${roles.map(r => r.label.toLowerCase()).join(', ')} from this version, one request each, and adds them to its clips.`
+      : 'This version already has all its parts.';
+  }
+  function templateText(kind) {
+    const from = $('editFrom').value.trim() || '0:40', to = $('editTo').value.trim() || '0:55', secs = Math.max(5, Math.min(300, +$('editSecs').value || 30));
+    return {
+      replace: `Between ${from} and ${to}, replace [the part to change, e.g. the synth lead] with [what should play instead, e.g. a soaring electric guitar solo] while keeping everything before ${from} and after ${to} identical.`,
+      extend: `Extend the end of this song by ${secs} seconds with [what should happen, e.g. a stripped-back synth pad bridge that settles into a clean ending], keeping everything before the extension identical.`,
+      intro: 'Prepend a 15-second [kind of intro, e.g. atmospheric intro with soft vinyl crackle and solo Rhodes chords] before the current track begins, keeping the rest of the song identical.',
+      lyrics: 'Rewrite these lyric lines: "[old line]" becomes "[new line]". Keep the melody and the backing track exactly the same.',
+      restyle: 'Restyle the whole song as [new genre or style], keeping the same structure, length and tempo.'
+    }[kind];
+  }
+  function fillTemplate(kind) {
+    $('editParams').hidden = kind !== 'replace' && kind !== 'extend';
+    $('editTimesRow').hidden = kind !== 'replace'; $('editSecsRow').hidden = kind !== 'extend';
+    edit.tpl = templateText(kind); edit.tplFor = kind;
+    $('editText').value = edit.tpl; renderEdit();
+  }
+  // Changing the times or seconds refills the box, but only while it still holds the unedited starter text.
+  function refillTemplate() { if (edit.tplFor && $('editText').value === edit.tpl) fillTemplate(edit.tplFor); }
+  function insertSection(name) {
+    const t = $('editText'), a = t.selectionStart == null ? t.value.length : t.selectionStart, b = t.selectionEnd == null ? a : t.selectionEnd;
+    t.value = t.value.slice(0, a) + name + t.value.slice(b);
+    t.focus(); t.setSelectionRange(a + name.length, a + name.length); renderEdit();
+  }
+  // Both live paths (edit, stems) check the same things as Generate: key, balance, folder permission.
+  async function editPreflight(cost) {
+    if (!apiKey) { editSay('Add your Gemini API key or turn on Dry run to preview the request.', 'err'); openSettings('key'); return false; }
+    const left = balLeft();
+    if (left != null && left - cost < 0 &&
+        !confirm(`This costs about ${money(cost)}, but your estimated prepay balance is ${money(left)}.\n\nIf the balance has really run out, Google will refuse the request. Send anyway?`)) {
+      editSay('Not sent. Update the balance under Settings if AI Studio shows more.'); return false;
+    }
+    if (Store.folderName()) { try { await Store.folderReady(true); } catch (_) {} }
+    return true;
+  }
+  function editDryRun(reqs, hint) {
+    $('editOut').innerHTML = reqs.map(q => `<div><b>${esc(q.label)}</b><pre class="reqbox">${esc(`POST ${Lyria.LYRIA.API}interactions\nx-goog-api-key: ••••\n\n${JSON.stringify(Lyria.requestBody4(q.prompt, q.previousId), null, 2)}`)}</pre></div>`).join('')
+      + `<p class="hint">${hint} The request answers at once with an interaction id; the page then asks <code>GET interactions/{id}</code> every 5 seconds until it is ready.</p>`;
+    editSay('Dry run: request shown below. Turn off Dry run to send it.');
+    console.info('[Randomash dry run]', reqs);
+  }
+  async function sendEdit() {
+    if (busy || !edit.run) return;
+    const text = $('editText').value.trim();
+    if (!text) { renderEdit(); return; }
+    const parent = await Store.getRun(edit.run.id), es = editState(parent);
+    if (!es || !es.ok) { editSay(es ? es.reason : 'This run can no longer be edited.', 'err'); return; }
+    const parentId = parent.lyriaIds.mix, unit = EDIT_UNIT();
+    if (S.dry) return editDryRun([{ label: 'Edit', prompt: text, previousId: parentId }], 'Live, this makes a new version of the song; the rest of it is kept.');
+    if (!(await editPreflight(unit))) return;
+    // Next free version number in this song's group (the original is 1).
+    const root = parent.rootRun || parent.id, all = await Store.allRuns();
+    const version = Math.max(1, ...all.filter(r => (r.rootRun || r.id) === root).map(r => r.version || 1)) + 1;
+    stopHeard(true);
+    showRefusal(null); setBusy(true); abortCtl = new AbortController();
+    const now = new Date(), id = stamp(now) + '_' + Mix.slug((parent.genreNames || []).join(' ')) + '-v' + version;
+    const run = Object.assign({}, parent, {
+      id, timestamp: now.toISOString(), prompt: parent.prompt, mode: 'mix', length: 'song4', engine: 'lyria', model: 'lyria-4', seedSent: false,
+      files: [], refusals: [], modelText: '', estCostUsd: unit, spentUsd: 0, rating: 0, starred: false, notes: '',
+      lyriaIds: {}, editOf: parent.id, rootRun: root, version, editPrompt: text
+    });
+    editSay(`Sending edit (version ${version}) · est. ${money(unit)} (Lyria 4 takes a few minutes)…`, 'busy');
+    try {
+      const r = await Lyria.generate({ key: apiKey, prompt: text, length: 'song4', previousId: parentId, signal: abortCtl.signal, onStatus: t => editSay(t, 'busy') });
+      run.lyriaIds.mix = r.id; run.spentUsd = unit; balSpend(unit);
+      run.modelText = r.text || '';
+      currentRunId = id;
+      const out = startResult(run, false);
+      $('resultTitle').textContent = run.genreNames.join(' + ') + ' · v' + version;
+      await addFile(run, { role: 'mix', label: 'Full mix', prompt: text }, new Blob([r.bytes], { type: r.mime }), r.mime, out);
+      await Store.putRun(run);
+      if (run.modelText) out.meta.insertAdjacentHTML('beforeend', `<details class="modeltext"><summary>Song plan and model note</summary><div>${esc(run.modelText)}</div></details>`);
+      addEditButton(run);
+      editSay(`Done: version ${version} saved${Store.folderName() ? ' to ' + Store.folderName() + '/output/' + id : ' in this browser'}. It is grouped under the original in History.`);
+      edit.run = run; $('editFor').textContent = `Editing ${(run.genreNames || []).join(' + ')} · v${version}. Make another edit from this version, or Close and pick another.`;
+      $('editText').value = ''; edit.tplFor = '';
+      $('result').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' });
+    } catch (e) {
+      if (e.refused) { showRefusal('Edit: refused', e.message); editSay(e.message, 'err'); }
+      else editSay(e.message || String(e), 'err');
+    } finally {
+      setBusy(false); abortCtl = null; renderCost(); renderHistory(); renderEdit();
+    }
+  }
+  // "Stems from this version": isolate edits chained to this version's mix, $0.10 each, added to its clips.
+  async function stemsFromVersion() {
+    if (busy || !edit.run) return;
+    const run = await Store.getRun(edit.run.id), es = editState(run);
+    if (!es || !es.ok) { editSay(es ? es.reason : 'This run can no longer be edited.', 'err'); return; }
+    const roles = editStemRoles(run), unit = EDIT_UNIT(), parentId = run.lyriaIds.mix;
+    if (!roles.length) return;
+    if (S.dry) return editDryRun(roles.map(r => ({ label: r.label, prompt: Lyria.ISOLATE[r.id], previousId: parentId })), `Live, each part is isolated from this version (${roles.length} × ${money(unit)} = ${money(roles.length * unit)}) and added to its clips.`);
+    if (!(await editPreflight(roles.length * unit))) return;
+    stopHeard(true); showRefusal(null); setBusy(true); abortCtl = new AbortController();
+    try {
+      const out = await showRunInResult(run);
+      for (let i = 0; i < roles.length; i++) {
+        const c = { role: roles[i].id, label: roles[i].label, prompt: Lyria.ISOLATE[roles[i].id] };
+        editSay(`Isolating ${c.label.toLowerCase()} (${i + 1} of ${roles.length}) · est. ${money(unit)} (Lyria 4 takes a few minutes)…`, 'busy');
+        try {
+          const r = await Lyria.generate({ key: apiKey, prompt: c.prompt, length: 'song4', previousId: parentId, signal: abortCtl.signal, onStatus: t => editSay(t, 'busy') });
+          (run.lyriaIds = run.lyriaIds || {})[c.role] = r.id;
+          run.spentUsd = Math.round(((run.spentUsd || 0) + unit) * 10000) / 10000; run.estCostUsd = Math.round(((run.estCostUsd || 0) + unit) * 100) / 100; balSpend(unit);
+          await addFile(run, c, new Blob([r.bytes], { type: r.mime }), r.mime, out);
+          await Store.putRun(run);
+        } catch (e) {
+          if (!e.refused) throw e;
+          (run.refusals = run.refusals || []).push({ role: c.role, reason: e.reason || '', message: e.message });
+          showRefusal(`${c.label}: refused`, e.message + (i < roles.length - 1 ? '\nContinuing with the remaining parts.' : ''));
+          await Store.putRun(run);
+        }
+      }
+      editSay(`Done: parts added to v${run.version || 1}.`);
+    } catch (e) {
+      editSay(e.message || String(e), 'err');
+    } finally {
+      edit.run = run; setBusy(false); abortCtl = null; renderCost(); renderHistory(); renderEdit();
+    }
+  }
+  function wireEdit() {
+    $('editStarters').addEventListener('click', e => { const b = e.target.closest('[data-tpl]'); if (b) fillTemplate(b.dataset.tpl); });
+    $('editSections').addEventListener('click', e => { const b = e.target.closest('[data-sec]'); if (b) insertSection(b.dataset.sec); });
+    $('editText').addEventListener('input', renderEdit);
+    for (const id of ['editFrom', 'editTo', 'editSecs']) $(id).addEventListener('input', refillTemplate);
+    $('editSend').onclick = sendEdit;
+    $('editStems').onclick = stemsFromVersion;
+    $('editCancel').onclick = () => { if (busy && abortCtl) abortCtl.abort(); else closeEdit(); };
+    $('editClose').onclick = closeEdit;
+    $('result').addEventListener('click', e => { const b = e.target.closest('[data-edit-run]'); if (b && !b.disabled) openEdit(b.dataset.editRun); });
   }
 
   // ---------- info tooltips ----------
@@ -1515,7 +1743,17 @@
     similar: ['Songs like this mix', 'Finds released songs that sound like your blend, from two sources. ListenBrainz lists songs tagged with all your genres by the MusicBrainz community (no key needed; the tag may be on the song, its album or its artist). Gemini (with your key, one small text request, not Lyria) names a few real songs that already mix these genres, and MusicAtlas finds songs that sound near each of them. Songs found by both sources, or near more than one seed, come first. Similarity is loose, so treat them as nearby, not exact. Preview loads Spotify’s player (a 30-second clip, or the whole song if you’re signed in to Spotify in this browser), or YouTube’s when there’s no Spotify link; nothing loads until you click. Seed songs MusicAtlas hasn’t analysed yet may need a minute; try again. Blueprint opens GP Blueprint with that song (and its YouTube link) filled in, so you can build a Suno and Mozart AI kit from a real recording of your blend; nothing runs until you press Generate there.'],
     bands: ['Bands to mash (Suno only)', 'Up to four band or artist names, separated by commas, for the Suno loop spec only. They lead its loop description: one band gives “in the style of …”, more give “a mash-up of the styles of … and …”, and the rest of the description is shortened to stay within Suno’s 500 characters. Suno accepts many band names and leans into their sound, but refuses some (Deftones, Metallica and Daft Punk in a December 2026 test), and one refused name fails the whole loop, so one or two bands work best. Spec to Suno says which name was refused and offers to send again without it. Lyria, ACE-Step and Flash prompts never include them. Remembered in this browser.'],
     generate: ['Generate and cost', 'Sends the prompt to the chosen engine. With Lyria the estimate shows the cost before you click, and what your balance would be afterwards. With ACE-Step or Flash there is no per-clip charge and your Lyria balance is left alone; RunPod bills the pod by the hour. Requests run one at a time; Cancel stops the rest.'],
-    history: ['History', 'Every run you generate, newest first. Click one to restore its genres, settings, key and seed. ☆ stars a run, the 1–5 stars rate it, and the notes box is for your comments.'],
+    edit: ['Edit a Lyria 4 song', 'Describe a change and Lyria 4 makes a new version of the song, keeping what you didn’t ask to change: replace a part, extend the end, add an intro, rewrite lyrics, or restyle it. Each edit costs $0.10 (same as a song) and is saved as the next version under the original in History. Google keeps a Lyria 4 song for 55 days, counted from when that version was made; after that it can’t be edited. Only Lyria 4 songs can be edited.'],
+    editBtn: ['Edit button', 'Opens the edit panel for this version of the song. It is greyed out when Google no longer keeps the song (55 days after it was made) or the song has no saved Google id. Lyria 3, ACE-Step and Flash songs can’t be edited.'],
+    editStarters: ['Quick starters', 'Each button fills the box below with example wording, in Google’s own style, that you can change freely. Replace a part and Extend the end use the time or seconds fields; the text in [square brackets] is for you to fill in. Nothing is sent until you press Send edit.'],
+    editTimes: ['From and to', 'The part of the song to replace, as minutes:seconds (like 0:40 to 0:55). Changing them rewrites the starter text, as long as you haven’t edited that text yourself.'],
+    editSecs: ['Extend by', 'How many seconds to add to the end of the song. A Lyria 4 song can be about 5 minutes long at most, so a long song may not have room.'],
+    editSections: ['Sections in this song', 'Names taken from the song plan Lyria 4 returned with this version (like Intro, Verse 2, Chorus). Click one to put its name in the box where the cursor is, so you can say “the second chorus”. Not shown when the plan has no section names.'],
+    editText: ['What to change', 'Your instruction, in plain English. Lyria keeps everything you don’t mention. Say where (a time range or a section name), what to change and what to keep. For a new intro, say “prepend”, not “replace the intro”. Don’t name real artists. Up to 1,500 characters.'],
+    editSend: ['Send edit', 'Sends the instruction to Lyria 4 with this version’s id, and costs $0.10 on success; the balance estimate drops by that. With Dry run on it only shows the request. The request is never sent twice automatically, so a network error doesn’t double-charge. Cancel stops it. The result is saved as the next version under the original.'],
+    editStems: ['Stems from this version', 'Isolates the drums, bass, chords and pads, and melody (plus vocals if this song has vocals) from this exact version, one request each at $0.10, and adds them to this version’s clips. The cost is shown on the button. Parts the version already has are skipped.'],
+    editVersions: ['Versions', 'Edited versions are grouped under the song they came from: v1 is the original, then v2, v3 and so on, each with its own play, download, restore, edit and delete. Deleting the original keeps its versions together; deleting never refunds the balance.'],
+    history: ['History', 'Every run you generate, newest first. Click one to restore its genres, settings, key and seed. ☆ stars a run, the 1–5 stars rate it, and the notes box is for your comments. Edited Lyria 4 songs are grouped under the original (v1, v2, …).'],
     autoMatch: ['Auto-play matches', 'When the genres in your mix match a run you’ve already made (same genres, any order), play one of its saved clips straight away. With several matching runs it picks one at random. Only clips stored in this browser count; stems and trims are left out. Untick to turn it off.'],
     heard: ['Heard before', 'A clip you already made with exactly these genres, playing from your history. Another plays a different matching clip, picked at random; Stop closes it. It stops by itself when you change the mix or press Generate. Some browsers won’t start sound by themselves; then press ▶.'],
     starOnly: ['★ only','Show only runs you’ve starred.'],

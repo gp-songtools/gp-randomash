@@ -4,6 +4,13 @@ All notable changes to Randomash, newest first. The app has no version numbers, 
 
 ## 2026-12-20
 
+### Added
+
+- **Edit a Lyria 4 song.** Every Lyria 4 song now has an **Edit** button, in History and under the result. Describe a change in your own words (or start from Replace a part, Extend the end, Add an intro, Change lyrics or Restyle) and Lyria 4 makes a new version that keeps everything you didn't ask to change. Section names from the song's plan (Intro, Verse 2, Chorus…) appear as chips you can click into the text. An edit costs $0.10, shown before you send; with Dry run on, the request is only shown.
+- **Versions in History.** Edited versions are grouped under the original (v1, v2, v3…), each with its own play, download, restore, edit and delete. You can edit any version, which starts a new branch. Deleting the original keeps its versions together.
+- **Stems from this version.** In the edit panel, isolate the drums, bass, chords and pads, melody (and vocals) from any version, $0.10 per part, added to that version's clips.
+- Google keeps a Lyria 4 song for 55 days. After that, Edit is greyed out with a note saying why.
+
 ### Fixed
 
 - **Lyria 4 songs** failed straight away with "Network error while starting the Lyria 4 song: Failed to fetch". The browser blocked the request before it was sent, so nothing was made or charged. Lyria 4 now works from the page.

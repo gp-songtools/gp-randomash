@@ -1095,12 +1095,57 @@
      to beats or bars at the run's tempo (assuming the track starts on a downbeat), loops it
      seamlessly through Web Audio, and saves it as a WAV added to the run. */
   let actx = null, playing = null, looping = null;
+
+  /* Measured tempo, beat grid, key and loudness (analyze.js), in a worker so the page stays responsive;
+     on the main thread if workers aren't available. One clip at a time. */
+  let anWorker = null, anSeq = 0, anChain = Promise.resolve();
+  const anWaiting = new Map();
+  function analyzeAudio(buf, what) {
+    const channels = []; for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) channels.push(buf.getChannelData(c).slice());
+    const job = () => new Promise(resolve => {
+      try {
+        if (!anWorker && typeof Worker === 'function') { anWorker = new Worker('analyze.js'); anWorker.onmessage = e => { const r = anWaiting.get(e.data.id); if (r) { anWaiting.delete(e.data.id); r(e.data.error ? null : e.data.out); } }; anWorker.onerror = () => { for (const r of anWaiting.values()) r(null); anWaiting.clear(); anWorker = false; }; }
+        if (anWorker) { const id = ++anSeq; anWaiting.set(id, resolve); anWorker.postMessage({ id, channels, sr: buf.sampleRate, what }, channels.map(c => c.buffer)); return; }
+      } catch (_) { anWorker = false; }
+      setTimeout(() => { try { const out = {}; for (const w of what) out[w] = Analyze[w](channels, buf.sampleRate); resolve(out); } catch (_) { resolve(null); } }, 0);
+    });
+    const p = anChain.then(job); anChain = p.catch(() => {}); return p;
+  }
+  const fmtBpm = b => (Math.round(b * 10) / 10).toString();
+  /* The measured line under a player: tempo against the run's, key against the asked key, for stems the part that has one. */
+  function measuredLine(m, run, role) {
+    const parts = [], sl = (run && run.sliders) || {}, asked = sl.tempo;
+    const t = m.tempo;
+    if (!t || !t.bpm || t.confidence < 0.08) parts.push({ text: 'no steady beat found' });
+    else {
+      const mt = Analyze.tempoMatch(t.bpm, asked);
+      let text = fmtBpm(t.bpm) + ' BPM', warn = false;
+      if (mt && mt.kind === 'same') text += ' (asked ' + asked + ')';
+      else if (mt && (mt.kind === 'double' || mt.kind === 'half')) text += ' (' + (mt.kind === 'double' ? 'double' : 'half') + ' time of the asked ' + asked + ')';
+      else if (mt) { text += ' (asked ' + asked + ')'; warn = true; }
+      text += ' · first downbeat ' + t.downbeat.toFixed(2) + ' s';
+      parts.push({ text, warn });
+    }
+    const k = m.key;
+    if (k && !/drum/.test(role)) {
+      if (!k.clear) parts.push({ text: 'key unclear' });
+      else {
+        const mk = Analyze.keyMatch(k, { root: sl.root, key: sl.key });
+        const asked = sl.root ? Mix.keyLabel(sl.key, sl.root, sl.mode) : (sl.key === 'major' || sl.key === 'minor' ? 'a ' + sl.key + ' key' : '');
+        parts.push({ text: k.label + (mk && asked ? (mk.kind === 'same' ? ' (asked ' + asked + ')' : mk.kind === 'relative' ? ' (relative of the asked ' + asked + ')' : ' (asked ' + asked + ')') : ''), warn: !!(mk && mk.kind === 'differs') });
+      }
+    }
+    return parts;
+  }
   const ac = () => (actx = actx || new (window.AudioContext || window.webkitAudioContext)());
   function stopLoop() { if (looping) { try { looping.src.stop(); } catch (_) {} looping.done(); looping = null; } }
 
   function player(blob, f, run) {
     const url = URL.createObjectURL(blob);
-    const bpm = run && run.sliders && run.sliders.tempo;
+    const askedBpm = run && run.sliders && run.sliders.tempo;
+    // Snapping grid: the run's tempo from 0:00, until the measured beat grid arrives (then its tempo and first downbeat).
+    const grid = { bpm: askedBpm, origin: 0, measured: false };
+    let bpm = askedBpm;
     const el = document.createElement('div');
     el.className = 'player';
     el.innerHTML = `
@@ -1112,6 +1157,7 @@
       <div class="dl"><a href="${url}" download="${esc(f.file)}" title="${esc(f.file)}">Download ${esc((f.file.split('.').pop() || 'audio').toUpperCase())}</a>
         <button type="button" class="link" data-trim aria-expanded="false">✂ Trim</button><button type="button" class="info" data-info="trim"></button>
         ${f.prompt ? '<span class="hint" style="margin:0" title="' + esc(f.prompt) + '">prompt ▸ hover</span>' : ''}</div>
+      <div class="meas hint" data-meas aria-live="polite">Measuring tempo and key…</div>
       <div class="trim" hidden>
         <div class="row">
           <label>Start <input type="number" data-a min="0" step="0.01"> s</label>
@@ -1125,7 +1171,7 @@
           <button type="button" class="ghost small" data-loop>▶ Loop region</button>
           <button type="button" class="small" data-save>Save trimmed WAV</button>
         </div>
-        <p class="hint">Drag across the waveform to pick a region.${bpm ? ` Beats and bars use ${bpm} BPM and assume the track starts on a downbeat, so check by ear.` : ''} Trimming happens in your browser and costs nothing.</p>
+        <p class="hint"><span data-gridnote>Drag across the waveform to pick a region.${bpm ? ` Beats and bars use ${bpm} BPM and assume the track starts on a downbeat, so check by ear.` : ''}</span> Trimming happens in your browser and costs nothing.</p>
       </div>`;
     const audio = new Audio(url); audio.preload = 'metadata';
     const q = s => el.querySelector(s);
@@ -1133,8 +1179,8 @@
     let peaks = null, decoded = null, sel = null;
     const dur = () => decoded ? decoded.duration : (isFinite(audio.duration) ? audio.duration : 0);
     const fmt = s => isFinite(s) ? Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0') : '–:––';
-    const unit = () => { const m = snapSel.value; return !bpm || m === 'off' ? 0 : (60 / bpm) * (m === 'bar' ? 4 : 1); };
-    const snap = t => { const u = unit(); return u ? Math.round(t / u) * u : t; };
+    const unit = () => { const m = snapSel.value; return !grid.bpm || m === 'off' ? 0 : (60 / grid.bpm) * (m === 'bar' ? 4 : 1); };
+    const snap = t => { const u = unit(); return u ? grid.origin + Math.round((t - grid.origin) / u) * u : t; };
     function setSel(a, b, doSnap) {
       const D = dur(); if (!D) return;
       if (b < a) [a, b] = [b, a];
@@ -1152,7 +1198,7 @@
     }
     function openTrim(open) {
       panel.hidden = !open; q('[data-trim]').setAttribute('aria-expanded', open);
-      if (open && !sel) { const u = unit() ? (60 / bpm) * 4 : 0; setSel(0, u ? u * 4 : Math.min(8, dur())); }
+      if (open && !sel) { const u = unit() ? (60 / grid.bpm) * 4 : 0; const a = grid.measured ? grid.firstDownbeat : 0; setSel(a, u ? a + u * 4 : Math.min(8, dur())); }
       if (!open && looping && looping.owner === el) stopLoop();
       draw();
     }
@@ -1271,7 +1317,23 @@
       let mx = 0;
       for (let i = 0; i < N; i++) { let m = 0; for (let j = i * step, e = Math.min(d.length, j + step); j < e; j += 4) { const a = Math.abs(d[j]); if (a > m) m = a; } p[i] = m; if (m > mx) mx = m; }
       peaks = p.map(x => mx ? x / mx : 0); draw();
-    }).catch(() => { q('[data-trim]').hidden = true; });
+      return analyzeAudio(b, ['tempo', 'key']).then(m => {
+        const box = q('[data-meas]');
+        if (!m) { box.textContent = 'Could not measure this clip.'; return; }
+        box.textContent = 'Measured: ';
+        measuredLine(m, run, f.role).forEach((p, i) => { if (i) box.append(' · '); const s = document.createElement('span'); s.textContent = p.text; if (p.warn) s.className = 'warn'; box.append(s); });
+        const t = m.tempo;
+        if (t && t.bpm && t.confidence >= 0.08) {
+          // snap to the measured grid: its tempo (in the asked octave) and its first downbeat
+          const mt = Analyze.tempoMatch(t.bpm, askedBpm);
+          grid.bpm = mt && (mt.kind === 'double' || mt.kind === 'half') ? mt.bpmInAskedOctave : t.bpm;
+          const bar = 240 / grid.bpm; grid.origin = t.downbeat - Math.floor(t.downbeat / bar) * bar; grid.firstDownbeat = t.downbeat; grid.measured = true; bpm = grid.bpm;
+          q('[data-gridnote]').textContent = `Drag across the waveform to pick a region. Beats and bars follow the measured beat grid: ${fmtBpm(grid.bpm)} BPM, first downbeat at ${t.downbeat.toFixed(2)} s. Check by ear.`;
+          if (snapSel.value === 'off' && !askedBpm) snapSel.value = 'bar';
+          if (sel) setSel(sel[0], sel[1]);
+        }
+      });
+    }).catch(() => { q('[data-trim]').hidden = true; const box = q('[data-meas]'); if (box) box.textContent = ''; });
     return el;
   }
 
@@ -1758,7 +1820,7 @@
     heard: ['Heard before', 'A clip you already made with exactly these genres, playing from your history. Another plays a different matching clip, picked at random; Stop closes it. It stops by itself when you change the mix or press Generate. Some browsers won’t start sound by themselves; then press ▶.'],
     starOnly: ['★ only','Show only runs you’ve starred.'],
     exportImport: ['Export and import', 'Export saves your history (settings, prompts, ratings, notes) as history.json. Import merges one back in. Audio isn’t included; it stays in the browser that made it.'],
-    trim: ['Trim', 'Drag across the waveform to pick a region; it snaps to bars or beats at the run’s tempo. Loop region plays it on repeat; Save trimmed WAV adds the cut to this run. Free, as it all happens in your browser.']
+    trim: ['Trim', 'Drag across the waveform to pick a region; it snaps to bars or beats on the clip’s measured beat grid (its measured tempo, counted from its first downbeat), or the run’s tempo from 0:00 when no steady beat was found. Loop region plays it on repeat; Save trimmed WAV adds the cut to this run. Free, as it all happens in your browser.']
   };
   const tip = $('tip');
   let tipFor = null, tipShownAt = 0;

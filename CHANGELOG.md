@@ -2,6 +2,16 @@
 
 All notable changes to Randomash, newest first. The app has no version numbers, so entries are grouped by date.
 
+## 2026-12-26
+
+### Added
+
+- **Measured tempo and key.** Every clip, stem and trim now shows what it really is, measured in your browser: its tempo, where the first downbeat lands, and its key (stems with drums only skip the key). Each is compared with what you asked for, and a tempo or key that differs is shown in red, so you can spot a stem that drifted from the others. Half or double time and the relative major or minor are named as such. Free; nothing is sent anywhere.
+
+### Changed
+
+- **Trim snaps to the real beat.** Bars and beats now follow the clip's measured beat grid (its measured tempo and first downbeat) instead of assuming the song starts on a downbeat at exactly the tempo you asked for. Opening Trim selects four bars from the first downbeat. With no steady beat found, it works as before.
+
 ## 2026-12-20
 
 ### Added

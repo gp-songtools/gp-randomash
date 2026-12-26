@@ -136,8 +136,10 @@ The text is editable. Once you edit it, a badge changes from *live* to *edited* 
 
 **Result.** Each clip gets a player: play/pause, a waveform that fills in as it plays (click to seek), elapsed and total time, and a download link. If the model returns text with the audio, it is shown as a *Model note*.
 
+**Measured.** Under each player, Randomash measures the clip in your browser (free, nothing is sent): its tempo, the time of its first downbeat and its key, each against what you asked for. A tempo more than 3% off, or a different key, shows in red; half or double time and the relative major or minor are named as such. Drum-only parts skip the key. A clip with no steady beat (ambient pads, a cappella) says so. The tempo comes from the drum and note onsets, fitted to a straight beat grid; the downbeat is the beat where the kick and bass hit hardest and the chords change; the key compares the notes the clip uses with the 24 major and minor key profiles (Krumhansl–Kessler), with extra weight on the bass. It's a measurement, so trust your ears when it and the music disagree.
+
 **Trim.** Drag across any waveform, or click **✂ Trim**, to pick a region.
-- Start and end snap to bars or beats at the run's tempo. Snapping assumes the track starts on a downbeat, so check by ear. You can also turn snapping off and type exact times.
+- Start and end snap to bars or beats on the clip's **measured beat grid**: its measured tempo (in the octave you asked for) counted from its first downbeat. Opening Trim selects four bars from that downbeat. If no steady beat was found, snapping uses the run's tempo from 0:00 instead. Check by ear either way. You can also turn snapping off and type exact times.
 - **Loop region** plays the selection seamlessly on repeat.
 - **Save trimmed WAV** adds the cut to the same run, in history and in the output folder. It uses 3 ms fades at the edges to avoid clicks.
 - Trimming happens in the browser and costs nothing, but the full clip was still billed.
@@ -213,6 +215,7 @@ gp-randomash/
 ├── styles.css        styles (light and dark; same palette as GP Mastering)
 ├── app.js            UI: picker, controls, prompt, generation, players, history
 ├── mix.js            genre index, clash scores, Surprise me, prompt template (browser + Node)
+├── analyze.js        measured tempo, beat grid, downbeat, key, loudness; loop crossfade (browser, worker + Node)
 ├── lyria.js          Lyria/Gemini client: config, retries, refusal handling, response parsing
 ├── ace.js            ACE-Step pod client: config, address check, polling, errors (browser + Node)
 ├── flash.js          Flash pod client: config, address check, session polling, errors (browser + Node)
@@ -224,6 +227,7 @@ gp-randomash/
 ├── CLAUDE.md         notes for Claude Code sessions
 ├── genres.json       138 genres in 14 families with BPM, clash, energy, acoustic, instruments
 ├── tools/dry-run.js  prints Surprise me prompts from the terminal, no API calls
+├── tools/analyze-check.js  checks the measuring on synthetic audio (node)
 ├── .nojekyll         serve files as-is on GitHub Pages
 └── README.md
 ```
@@ -232,7 +236,7 @@ gp-randomash/
 
 No server or account of its own. Prompts and settings go only to Google's Gemini API (`generativelanguage.googleapis.com`) under your own key, and only when **Dry run** is off and you press Generate. **Find similar songs** sends your genre names to ListenBrainz (`api.listenbrainz.org`, no key or account), then your genres, mood, tempo and key to Gemini under your key, then the seed songs' artist and title to MusicAtlas through the GP Song Tools relay on Cloudflare Workers (it stores nothing). **Preview** loads Spotify's or YouTube's player only when you click it; Spotify or Google then sees that visit. Song spec downloads are made in the browser and sent nowhere. With the Flash engine, the description, lyrics and settings go only to your own Flash address (a RunPod proxy or localhost) and the Flash key only as a Bearer header there. Clips, history, trims, your key (only if **Remember** is ticked) and your balance estimate stay in this browser; the optional output folder is on your own disk. The gp-master splitter runs on your device and downloads its models from `gp-songtools.github.io` the first time. Fonts load from Google Fonts. Pages load Cloudflare Web Analytics, shared by all GP Song Tools, for anonymous visit counts (no cookies; it never sees your prompts, clips or key).
 
-Credits: music by Google's **Lyria 3** and **Lyria 4** models via the Gemini API (outputs carry Google's SynthID watermark); similar songs from [MusicAtlas](https://musicatlas.ai/) and genre tags from the [MusicBrainz](https://musicbrainz.org/) community via [ListenBrainz](https://listenbrainz.org/), with previews in Spotify's and YouTube's own players; stem splitting by [GP Mastering](https://gp-songtools.github.io/gp-master/help.html#credits) (MDX-Net models by Kimberley Jensen and KUIELab, distributed by Ultimate Vocal Remover; ONNX Runtime Web); the Instrument Sans font (SIL Open Font License). Details: [Privacy & credits](https://gp-songtools.github.io/toolsmenu/privacy.html). What changed: [CHANGELOG.md](CHANGELOG.md), also shown at `changelog.html`.
+Credits: music by Google's **Lyria 3** and **Lyria 4** models via the Gemini API (outputs carry Google's SynthID watermark); similar songs from [MusicAtlas](https://musicatlas.ai/) and genre tags from the [MusicBrainz](https://musicbrainz.org/) community via [ListenBrainz](https://listenbrainz.org/), with previews in Spotify's and YouTube's own players; stem splitting by [GP Mastering](https://gp-songtools.github.io/gp-master/help.html#credits) (MDX-Net models by Kimberley Jensen and KUIELab, distributed by Ultimate Vocal Remover; ONNX Runtime Web); the Instrument Sans font (SIL Open Font License); tempo, key and loudness measuring and the loop crossfade adapted from [music-mashup-studio](https://github.com/UceyL1n/music-mashup-studio) by UceyL1n (MIT License). Details: [Privacy & credits](https://gp-songtools.github.io/toolsmenu/privacy.html). What changed: [CHANGELOG.md](CHANGELOG.md), also shown at `changelog.html`.
 
 ## About the gp-master integration
 

@@ -131,6 +131,8 @@ details.fam summary .sel{font-size:.75rem;background:var(--chipOn);color:var(--c
 .player .tm{font-variant-numeric:tabular-nums;color:var(--mut);font-size:.82rem;text-align:right;min-width:72px}
 .player .dl{grid-column:1/-1;font-size:.85rem;display:flex;gap:12px;flex-wrap:wrap}
 .player .dl a{color:var(--ac);font-weight:600}
+.player .meas{grid-column:1/-1;margin:0;font-size:.82rem}
+.player .meas .warn{color:var(--warn);font-weight:600}
 .player .dl .link{font-size:.85rem}
 .trim{grid-column:1/-1;border-top:1px solid var(--ln);padding-top:8px;margin-top:4px;display:flex;flex-direction:column;gap:8px;font-size:.88rem}
 .trim label{display:inline-flex;gap:6px;align-items:center}

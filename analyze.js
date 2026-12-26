@@ -96,14 +96,14 @@
   }
 
   /* Tempo and grid from one onset envelope. Returns {bpm, t0 (first beat, s), period (s), confidence 0-1, beats}. */
-  function grid(env, fps, lo, hi) {
+  function grid(env, fps, lo, hi, center) {
     const n = env.length;
     if (n < fps * 4) return null;
     const minL = Math.floor(fps * 60 / hi), maxL = Math.ceil(fps * 60 / lo);
     let best = -Infinity, bestL = 0; const ac = new Float32Array(maxL + 2);
     for (let L = minL; L <= maxL + 1; L++) { let s = 0; for (let i = 0; i + L < n; i++) s += env[i] * env[i + L]; ac[L] = s / (n - L); }
     for (let L = minL; L <= maxL; L++) {
-      const bpm = 60 * fps / L, w = Math.exp(-0.5 * Math.pow(Math.log2(bpm / 120) / 1.2, 2));   // weak prior against octave errors
+      const bpm = 60 * fps / L, w = Math.exp(-0.5 * Math.pow(Math.log2(bpm / (center || 120)) / 1.2, 2));   // weak prior against octave errors
       const s = ac[L] * w; if (s > best && ac[L] >= ac[L - 1] && ac[L] >= ac[L + 1]) { best = s; bestL = L; }
     }
     if (!bestL) return null;
@@ -114,9 +114,10 @@
     for (let ph = 0; ph < P; ph += 0.25) { let s = 0; for (let t = ph; t < n - 1; t += P) s += at(env, t); if (s > bs) { bs = s; bp = ph; } }
     // regress the grid onto the actual onset peaks (two passes), as the skill does
     let a = bp, b = P, beats = [];
-    for (let pass = 0; pass < 2; pass++) {
+    // later passes look closer to the fitted beat, so a hi-hat or ghost note next to it can't pull the fit
+    for (const win of [0.15, 0.08, 0.05]) {
       const pts = [];
-      for (let k = 0; a + k * b < n - 1; k++) { const p = peakNear(env, a + k * b, b * 0.15); if (p && p.v > 0) pts.push([k, p.t, p.v]); }
+      for (let k = 0; a + k * b < n - 1; k++) { const p = peakNear(env, a + k * b, b * win); if (p && p.v > 0) pts.push([k, p.t, p.v]); }
       if (pts.length < 8) break;
       const vs = pts.map(p => p[2]).sort((x, y) => x - y), thr = vs[Math.floor(vs.length * 0.3)];
       let sw = 0, sk = 0, st = 0, skk = 0, skt = 0;
@@ -138,7 +139,18 @@
   function tempo(channels, sr, opts) {
     opts = opts || {};
     const d = down(mono(channels), sr, opts.maxSeconds || 120), o = onsets(d.x, d.sr);
-    const g = grid(o.full, o.fps, opts.minBpm || 55, opts.maxBpm || 215);
+    // With the tempo that was asked for (opts.near), search only within about a fifth of it: half and double
+    // time are often equally plausible, and the beat grid and downbeat must be counted in the asked octave.
+    const near = opts.near > 0 ? opts.near : 0;
+    // The free search decides whether the near one is the same pulse (equal, half or double): if not, the song
+    // really is at another tempo (a near search would find a cross-rhythm instead), and the better fit wins.
+    const free = grid(o.full, o.fps, opts.minBpm || 55, opts.maxBpm || 215);
+    let g = free;
+    if (near) {
+      const ng = grid(o.full, o.fps, near / 1.22, near * 1.22, near);
+      const rel = ng && free ? tempoMatch(free.bpm, ng.bpm, 0.02) : null;
+      if (ng && (!free || (rel && rel.kind !== 'differs'))) g = ng;   // confidences of different tempos don't compare
+    }
     if (!g) return { bpm: null, confidence: 0 };
     // Downbeat: the beat phase (of 4) where the kick and bass hit hardest AND the chords change most
     // (harmony usually changes on beat 1, which tells beat 1 from beat 3 when the kick plays both).
@@ -154,7 +166,11 @@
     const wc = 1.5 * Math.max(0, Math.min(1, (p90 - 0.03) / 0.07));
     g.beats.forEach((t, k) => { sc[k % 4] += kick[k] / mk + wc * change[k] / mc; });
     const order = [0, 1, 2, 3].sort((x, y) => sc[y] - sc[x]);
-    const m = order[0], shift = o.lag, downbeat = g.t0 + m * g.period + shift;
+    const m = order[0], shift = o.lag, bar = 4 * g.period;
+    // count back to the earliest downbeat: a beat right at 0:00 has no onset before it to rise from
+    let downbeat = g.t0 + m * g.period + shift;
+    while (downbeat - bar >= -0.02) downbeat -= bar;
+    downbeat = Math.max(0, downbeat);
     return {
       bpm: g.bpm, period: g.period, firstBeat: g.t0 + shift, downbeat,
       bar: 4 * g.period, confidence: g.confidence,
@@ -297,11 +313,11 @@
   const api = { ROOTS, NAMES, mono, fft, tempo, tempoMatch, key, keyMatch, relative, loudness, matchGain, loop, kWeight };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Analyze = api;
-  // As a Web Worker (new Worker('analyze.js')): {id, channels, sr, what: ['tempo','key','loudness']} in, {id, out} back.
+  // As a Web Worker (new Worker('analyze.js')): {id, channels, sr, what: ['tempo','key','loudness'], opts} in, {id, out} back.
   if (typeof WorkerGlobalScope !== 'undefined' && root instanceof WorkerGlobalScope) {
     root.onmessage = e => {
-      const { id, channels, sr, what } = e.data, out = {};
-      try { for (const w of what) out[w] = api[w](channels, sr); root.postMessage({ id, out }); }
+      const { id, channels, sr, what, opts } = e.data, out = {};
+      try { for (const w of what) out[w] = api[w](channels, sr, opts); root.postMessage({ id, out }); }
       catch (err) { root.postMessage({ id, error: String(err && err.message || err) }); }
     };
   }

@@ -1100,14 +1100,14 @@
      on the main thread if workers aren't available. One clip at a time. */
   let anWorker = null, anSeq = 0, anChain = Promise.resolve();
   const anWaiting = new Map();
-  function analyzeAudio(buf, what) {
+  function analyzeAudio(buf, what, opts) {
     const channels = []; for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) channels.push(buf.getChannelData(c).slice());
     const job = () => new Promise(resolve => {
       try {
         if (!anWorker && typeof Worker === 'function') { anWorker = new Worker('analyze.js'); anWorker.onmessage = e => { const r = anWaiting.get(e.data.id); if (r) { anWaiting.delete(e.data.id); r(e.data.error ? null : e.data.out); } }; anWorker.onerror = () => { for (const r of anWaiting.values()) r(null); anWaiting.clear(); anWorker = false; }; }
-        if (anWorker) { const id = ++anSeq; anWaiting.set(id, resolve); anWorker.postMessage({ id, channels, sr: buf.sampleRate, what }, channels.map(c => c.buffer)); return; }
+        if (anWorker) { const id = ++anSeq; anWaiting.set(id, resolve); anWorker.postMessage({ id, channels, sr: buf.sampleRate, what, opts }, channels.map(c => c.buffer)); return; }
       } catch (_) { anWorker = false; }
-      setTimeout(() => { try { const out = {}; for (const w of what) out[w] = Analyze[w](channels, buf.sampleRate); resolve(out); } catch (_) { resolve(null); } }, 0);
+      setTimeout(() => { try { const out = {}; for (const w of what) out[w] = Analyze[w](channels, buf.sampleRate, opts); resolve(out); } catch (_) { resolve(null); } }, 0);
     });
     const p = anChain.then(job); anChain = p.catch(() => {}); return p;
   }
@@ -1134,6 +1134,13 @@
         const asked = sl.root ? Mix.keyLabel(sl.key, sl.root, sl.mode) : (sl.key === 'major' || sl.key === 'minor' ? 'a ' + sl.key + ' key' : '');
         parts.push({ text: k.label + (mk && asked ? (mk.kind === 'same' ? ' (asked ' + asked + ')' : mk.kind === 'relative' ? ' (relative of the asked ' + asked + ')' : ' (asked ' + asked + ')') : ''), warn: !!(mk && mk.kind === 'differs') });
       }
+    }
+    const L = m.loudness;
+    if (L && L.lufs !== null) {
+      const tp = L.truePeakDb, over = tp > 0.05;
+      parts.push({ text: L.lufs.toFixed(1) + ' LUFS' });
+      parts.push({ text: 'peak ' + (isFinite(tp) ? tp.toFixed(1) : '–') + ' dBTP' + (over ? ' (over 0, may distort when converted)' : ''), warn: over });
+      if (L.clipped) parts.push({ text: L.clipped.toLocaleString() + ' clipped sample' + (L.clipped === 1 ? '' : 's'), warn: true });
     }
     return parts;
   }
@@ -1168,6 +1175,7 @@
         </div>
         <div class="row">
           <span class="len" data-len></span><span class="spacer"></span>
+          <label class="hint" style="margin:0" title="Turns the saved cut up or down to −14 LUFS, but never so far that its true peak goes over −1 dBTP, so saved stems and trims sit at the same level when you layer them"><input type="checkbox" data-norm> Match loudness (−14 LUFS)</label>
           <label class="hint" style="margin:0" title="Crossfades the last 24 ms into the audio just before the start, so the loop wraps without a click and the downbeat stays clean"><input type="checkbox" data-seam checked> Seamless loop</label>
           <button type="button" class="ghost small" data-loop>▶ Loop region</button>
           <button type="button" class="small" data-save>Save trimmed WAV</button>
@@ -1304,9 +1312,14 @@
     q('[data-save]').onclick = async () => {
       if (!decoded || !sel) return;
       const sr = decoded.sampleRate, ch = cutChannels();
+      let gainNote = '';
+      if (q('[data-norm]').checked) {
+        const g = Analyze.matchGain(Analyze.loudness(ch, sr), -14, -1);
+        if (g && isFinite(g)) { const k = Math.pow(10, g / 20); for (const x of ch) for (let i = 0; i < x.length; i++) x[i] *= k; gainNote = ` · ${g >= 0 ? '+' : ''}${g.toFixed(1)} dB`; }
+      }
       const wav = encodeWav(ch, sr);
       const tag = `${sel[0].toFixed(2)}-${sel[1].toFixed(2)}s`;
-      const tr = { role: f.role + '-trim-' + tag.replace(/\./g, '_'), label: `${f.label} · trim ${tag}${bpm && unit() ? ` (${q('[data-len]').textContent.split('·')[1].trim()})` : ''}`, prompt: '' };
+      const tr = { role: f.role + '-trim-' + tag.replace(/\./g, '_'), label: `${f.label} · trim ${tag}${bpm && unit() ? ` (${q('[data-len]').textContent.split('·')[1].trim()})` : ''}${gainNote}`, prompt: '' };
       const saved = run && await Store.getRun(run.id);
       if (!saved) { downloadBlob(wav, (f.file || 'clip').replace(/\.\w+$/, '') + '_trim_' + tag + '.wav'); setStatus('Trim downloaded.'); return; }
       await addFile(saved, tr, wav, 'audio/wav', { clips: el.parentNode, after: el });
@@ -1324,7 +1337,7 @@
       let mx = 0;
       for (let i = 0; i < N; i++) { let m = 0; for (let j = i * step, e = Math.min(d.length, j + step); j < e; j += 4) { const a = Math.abs(d[j]); if (a > m) m = a; } p[i] = m; if (m > mx) mx = m; }
       peaks = p.map(x => mx ? x / mx : 0); draw();
-      return analyzeAudio(b, ['tempo', 'key']).then(m => {
+      return analyzeAudio(b, ['tempo', 'key', 'loudness'], { near: askedBpm }).then(m => {
         const box = q('[data-meas]');
         if (!m) { box.textContent = 'Could not measure this clip.'; return; }
         box.textContent = 'Measured: ';

@@ -138,10 +138,13 @@ The text is editable. Once you edit it, a badge changes from *live* to *edited* 
 
 **Measured.** Under each player, Randomash measures the clip in your browser (free, nothing is sent): its tempo, the time of its first downbeat and its key, each against what you asked for. A tempo more than 3% off, or a different key, shows in red; half or double time and the relative major or minor are named as such. Drum-only parts skip the key. A clip with no steady beat (ambient pads, a cappella) says so. The tempo comes from the drum and note onsets, fitted to a straight beat grid; the downbeat is the beat where the kick and bass hit hardest and the chords change; the key compares the notes the clip uses with the 24 major and minor key profiles (Krumhansl–Kessler), with extra weight on the bass. It's a measurement, so trust your ears when it and the music disagree.
 
+The same line shows **loudness** (integrated LUFS, EBU R128 / ITU BS.1770, the scale streaming services use), the **true peak** in dBTP (the highest level between samples too, measured at 4× oversampling) and any **clipped samples** (at full scale). A true peak over 0 dBTP, or any clipping, shows in red: that audio may distort when it's converted to MP3 or AAC.
+
 **Trim.** Drag across any waveform, or click **✂ Trim**, to pick a region.
 - Start and end snap to bars or beats on the clip's **measured beat grid**: its measured tempo (in the octave you asked for) counted from its first downbeat. Opening Trim selects four bars from that downbeat. If no steady beat was found, snapping uses the run's tempo from 0:00 instead. Check by ear either way. You can also turn snapping off and type exact times.
 - **Seamless loop** (on by default) makes the cut wrap without a click: its last 24 ms are crossfaded into the audio just before the start, with complementary raised-cosine curves (the two always add up to full level). The join sits just before beat 1, so the downbeat itself is untouched and the loop sounds the same every time round. Untick it for a plain one-shot cut with 3 ms fades at the edges. At the very start of a clip, where there's nothing before the start, the first 24 ms are crossfaded with the audio just after the end instead.
 - **Loop region** plays the selection on repeat, exactly as Save would write it.
+- **Match loudness (−14 LUFS)** (off by default) turns the saved cut up or down to −14 LUFS, but never so far that its true peak goes over −1 dBTP, so cuts and stems you layer later sit at about the same level. The change in dB is added to the cut's name.
 - **Save trimmed WAV** adds the cut to the same run, in history and in the output folder.
 - Trimming happens in the browser and costs nothing, but the full clip was still billed.
 

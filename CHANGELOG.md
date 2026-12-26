@@ -6,10 +6,12 @@ All notable changes to Randomash, newest first. The app has no version numbers, 
 
 ### Added
 
-- **Measured tempo and key.** Every clip, stem and trim now shows what it really is, measured in your browser: its tempo, where the first downbeat lands, and its key (stems with drums only skip the key). Each is compared with what you asked for, and a tempo or key that differs is shown in red, so you can spot a stem that drifted from the others. Half or double time and the relative major or minor are named as such. Free; nothing is sent anywhere.
+- **Measured tempo and key.** (The tempo is looked for near the tempo you asked for first, so a 140 BPM song isn't reported as 70.) Every clip, stem and trim now shows what it really is, measured in your browser: its tempo, where the first downbeat lands, and its key (stems with drums only skip the key). Each is compared with what you asked for, and a tempo or key that differs is shown in red, so you can spot a stem that drifted from the others. Half or double time and the relative major or minor are named as such. Free; nothing is sent anywhere.
 
 ### Changed
 
+- **Loudness report.** The measured line also shows each clip's loudness (LUFS), its true peak (dBTP) and any clipped samples, in red when it may distort.
+- **Match loudness.** Tick **Match loudness (−14 LUFS)** in Trim to save a cut at −14 LUFS, never above a −1 dBTP true peak, so layered cuts sit at the same level.
 - **Seamless loops.** Trim's cuts now loop without a click: the last 24 ms crossfade into the audio just before the start, so the join sits before the downbeat and the downbeat stays clean. Loop region plays exactly what Save trimmed WAV writes. Untick **Seamless loop** for a plain cut with short fades, as before.
 - **Trim snaps to the real beat.** Bars and beats now follow the clip's measured beat grid (its measured tempo and first downbeat) instead of assuming the song starts on a downbeat at exactly the tempo you asked for. Opening Trim selects four bars from the first downbeat. With no steady beat found, it works as before.
 

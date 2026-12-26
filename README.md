@@ -140,8 +140,9 @@ The text is editable. Once you edit it, a badge changes from *live* to *edited* 
 
 **Trim.** Drag across any waveform, or click **✂ Trim**, to pick a region.
 - Start and end snap to bars or beats on the clip's **measured beat grid**: its measured tempo (in the octave you asked for) counted from its first downbeat. Opening Trim selects four bars from that downbeat. If no steady beat was found, snapping uses the run's tempo from 0:00 instead. Check by ear either way. You can also turn snapping off and type exact times.
-- **Loop region** plays the selection seamlessly on repeat.
-- **Save trimmed WAV** adds the cut to the same run, in history and in the output folder. It uses 3 ms fades at the edges to avoid clicks.
+- **Seamless loop** (on by default) makes the cut wrap without a click: its last 24 ms are crossfaded into the audio just before the start, with complementary raised-cosine curves (the two always add up to full level). The join sits just before beat 1, so the downbeat itself is untouched and the loop sounds the same every time round. Untick it for a plain one-shot cut with 3 ms fades at the edges. At the very start of a clip, where there's nothing before the start, the first 24 ms are crossfaded with the audio just after the end instead.
+- **Loop region** plays the selection on repeat, exactly as Save would write it.
+- **Save trimmed WAV** adds the cut to the same run, in history and in the output folder.
 - Trimming happens in the browser and costs nothing, but the full clip was still billed.
 
 **Refusals.** If the safety filter blocks a prompt, the refusal message appears in a red box under the Generate button and the page stays usable. In stems mode, the remaining parts still run.

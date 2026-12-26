@@ -10,6 +10,7 @@ All notable changes to Randomash, newest first. The app has no version numbers, 
 
 ### Changed
 
+- **Seamless loops.** Trim's cuts now loop without a click: the last 24 ms crossfade into the audio just before the start, so the join sits before the downbeat and the downbeat stays clean. Loop region plays exactly what Save trimmed WAV writes. Untick **Seamless loop** for a plain cut with short fades, as before.
 - **Trim snaps to the real beat.** Bars and beats now follow the clip's measured beat grid (its measured tempo and first downbeat) instead of assuming the song starts on a downbeat at exactly the tempo you asked for. Opening Trim selects four bars from the first downbeat. With no steady beat found, it works as before.
 
 ## 2026-12-20

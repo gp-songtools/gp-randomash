@@ -1168,6 +1168,7 @@
         </div>
         <div class="row">
           <span class="len" data-len></span><span class="spacer"></span>
+          <label class="hint" style="margin:0" title="Crossfades the last 24 ms into the audio just before the start, so the loop wraps without a click and the downbeat stays clean"><input type="checkbox" data-seam checked> Seamless loop</label>
           <button type="button" class="ghost small" data-loop>▶ Loop region</button>
           <button type="button" class="small" data-save>Save trimmed WAV</button>
         </div>
@@ -1273,15 +1274,28 @@
     inA.onchange = () => sel && setSel(+inA.value, sel[1]);
     inB.onchange = () => sel && setSel(sel[0], +inB.value);
     snapSel.onchange = () => sel && setSel(sel[0], sel[1]);
+    q('[data-seam]').onchange = () => { if (looping && looping.owner === el) startLoop(); };
 
     // seamless loop preview through Web Audio
     const loopBtn = q('[data-loop]');
+    /* The selected samples, as Save writes them: with Seamless loop, the last 24 ms crossfade into the audio
+       just before the start (Analyze.loop); without it, a plain cut with 3 ms raised-cosine edges. */
+    function cutChannels() {
+      const sr = decoded.sampleRate, s0 = Math.round(sel[0] * sr), s1 = Math.round(sel[1] * sr), n = s1 - s0;
+      const src = []; for (let c = 0; c < Math.min(2, decoded.numberOfChannels); c++) src.push(decoded.getChannelData(c));
+      if (q('[data-seam]').checked) return Analyze.loop(src, sr, s0, s1, 0.024).channels;
+      const fade = Math.min(Math.round(sr * 0.003), n >> 2);
+      return src.map(d => { const x = d.slice(s0, s1); for (let i = 0; i < fade; i++) { const g = 0.5 - 0.5 * Math.cos(Math.PI * (i + 0.5) / fade); x[i] *= g; x[n - 1 - i] *= g; } return x; });
+    }
     function startLoop() {
       if (!decoded || !sel) return;
       stopLoop(); if (playing) playing.pause();
+      // loop exactly what Save would write, so the preview has the same seam as the file
+      const ch = cutChannels(), buf = ac().createBuffer(ch.length, ch[0].length, decoded.sampleRate);
+      ch.forEach((x, c) => buf.copyToChannel(x, c));
       const src = ac().createBufferSource();
-      src.buffer = decoded; src.loop = true; src.loopStart = sel[0]; src.loopEnd = sel[1];
-      src.connect(ac().destination); ac().resume(); src.start(0, sel[0]);
+      src.buffer = buf; src.loop = true;
+      src.connect(ac().destination); ac().resume(); src.start(0);
       looping = { src, owner: el, done: () => { loopBtn.textContent = '▶ Loop region'; } };
       loopBtn.textContent = '■ Stop loop';
     }
@@ -1289,14 +1303,7 @@
 
     q('[data-save]').onclick = async () => {
       if (!decoded || !sel) return;
-      const sr = decoded.sampleRate, s0 = Math.round(sel[0] * sr), s1 = Math.round(sel[1] * sr), n = s1 - s0;
-      const fade = Math.min(Math.round(sr * 0.003), n >> 2);   // 3 ms edges avoid clicks; loops stay seamless enough
-      const ch = [];
-      for (let c = 0; c < Math.min(2, decoded.numberOfChannels); c++) {
-        const x = decoded.getChannelData(c).slice(s0, s1);
-        for (let i = 0; i < fade; i++) { const g = i / fade; x[i] *= g; x[n - 1 - i] *= g; }
-        ch.push(x);
-      }
+      const sr = decoded.sampleRate, ch = cutChannels();
       const wav = encodeWav(ch, sr);
       const tag = `${sel[0].toFixed(2)}-${sel[1].toFixed(2)}s`;
       const tr = { role: f.role + '-trim-' + tag.replace(/\./g, '_'), label: `${f.label} · trim ${tag}${bpm && unit() ? ` (${q('[data-len]').textContent.split('·')[1].trim()})` : ''}`, prompt: '' };
